@@ -106,6 +106,26 @@ Apply only after reviewing the plan. Pass the exact addresses you reviewed after
 **Omitting addresses selects every eligible candidate.** Each step rechecks the live tab and
 its panes, status, foreground process, focus and recent activity. A changed candidate is skipped.
 
+### Read cursor and unattended runs
+
+Herd keeps a read cursor per session in `~/.local/state/herd/cursor.jsonl`: the newest
+transcript row the user has seen. A session is read when nothing in its transcript is newer.
+The cursor moves when `herd ack <t…>` says the user has taken a result in, or when Herdr's
+seen mark provably came after the answer: Herdr bumps a terminal's turn count when a turn
+starts, so a look while it was still working doesn't count. Herd counts the mark only after it
+saw that finished turn unseen, or while the tab is on screen.
+
+The plan lists finished sessions the user has read. One read for 30 minutes, quiet for 15, with
+no child process or live workflow, passes the same checks as an old session.
+
+`herd tidy --auto` applies the plan without a read-back: replaced sessions whose lineage record
+says they handed over, and finished sessions read for 30 minutes. It never acts on old tabs
+known by name only, unread, working or needs-you sessions, or agents that exited. It closes at
+most 8 per run. `--every N` repeats it every N minutes, each run in a fresh process; serve it
+with a process manager rather than a shell. Every close goes to
+`~/.local/state/herd/closed.jsonl` with its session id and transcript, so `herd search` finds
+it and `claude --resume <session>` reopens it.
+
 `herd snapshot` saves resumable metadata. `herd restore` previews the launch commands.
 `restore --apply` opens sessions. Review the saved paths and launch arguments first and
 only use snapshots you trust.

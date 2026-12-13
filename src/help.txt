@@ -35,7 +35,9 @@ Interact
 Manage
   herd snapshot [--json]                         Save resumable session metadata
   herd restore [--from FILE] [--apply]           Plan a restore or perform it
-  herd tidy [--apply] [ids…] [--json]            Review superseded sessions
+  herd tidy [--apply] [ids…] [--json]            Review replaced and finished-and-read sessions
+  herd tidy --auto [--every MINUTES]             Close what passes, without a read-back
+  herd ack <ids…>                                Mark sessions read (moves the read cursor)
   herd close <ids…> [--dry]                      Close only the named sessions
   herd away <ids…> [--dry]                       Hide Herdr tabs and keep them running
   herd backend                                   Print this backend's capabilities
