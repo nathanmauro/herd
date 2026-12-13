@@ -385,11 +385,15 @@ export function tidyPlan(rows, options = {}) {
   const herdCmd = backend && backend !== 'herdr' ? `herd --backend ${backend}` : 'herd';
 
   const candidates = rows.filter((r) => r.superseded && isAgent(r) && !isExited(r));
+  // Finished sessions the user has read; closed only, never put away.
+  const readOnes = away ? [] : rows.filter(isFinishedCurrent);
   const verdicts = new Map();
   const passing = [];
 
-  for (const row of candidates) {
-    const why = tidyRefusal(row, { stop, now }) ?? (auto ? autoRefusal(row) : null);
+  for (const row of [...candidates, ...readOnes]) {
+    const why = row.superseded
+      ? (tidyRefusal(row, { stop, now }) ?? (auto ? autoRefusal(row) : null))
+      : (readRefusal(row, now) ?? tidyRefusal(row, { stop, now }));
 
     if (why) {
       verdicts.set(row.address, { action: 'skip', why });
@@ -423,6 +427,7 @@ export function tidyPlan(rows, options = {}) {
     predecessors: [...members].sort(newerFirst).map(entryOf),
   }));
   const legacy = candidates.filter((r) => !r.lineage).map(entryOf);
+  const read = readOnes.map(entryOf);
   const { idle, leftOut } = idleOf(rows, staleDays, now, herdCmd);
 
   return {
@@ -433,6 +438,7 @@ export function tidyPlan(rows, options = {}) {
     notActed: notActedOf(only, verdicts),
     chains,
     legacy,
+    read,
     exited: exitedOf(rows, now, herdCmd),
     idle,
     idleLeftOut: leftOut,
@@ -469,9 +475,9 @@ function autoRefusal(row) {
   return null;
 }
 
-// Oldest generations first, so a chain sheds its oldest tabs when a run hits the limit.
+// Least recently active first, so the oldest tabs go when a run hits the limit.
 function withinRunLimit(passing, max, verdicts) {
-  const byAge = [...passing].sort((a, b) => a.lineage.generation - b.lineage.generation);
+  const byAge = [...passing].sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
   const kept = byAge.slice(0, max);
 
   for (const row of byAge.slice(max)) {
@@ -482,6 +488,45 @@ function withinRunLimit(passing, max, verdicts) {
   }
 
   return passing.filter((row) => kept.includes(row));
+}
+
+/** How long a finished session stays open after the user has seen all of it. */
+export const READ_GRACE_MS = 30 * 60 * 1000;
+
+const FINISHED = new Set(['done', 'idle']);
+
+// A finished session that isn't replaced and that the user has read all of. Unread ones are
+// ordinary open tabs, not tidy's business.
+const isFinishedCurrent = (row) =>
+  !row.superseded &&
+  isAgent(row) &&
+  !isExited(row) &&
+  FINISHED.has(row.status) &&
+  row.readState?.read === true;
+
+/**
+ * Why a finished session the user has read all of stays open: read less than READ_GRACE_MS
+ * ago, or it still runs work (`row.readState`, `row.busyWork`, set by tidy.mjs).
+ */
+function readRefusal(row, now) {
+  const state = row.readState;
+
+  if (now - state.since < READ_GRACE_MS) {
+    const when = ago(state.since, now);
+    const read = when === 'now' ? 'read just now' : `read ${when} ago`;
+
+    return `${read}; closes once read 30 minutes`;
+  }
+
+  if (row.busyWork === undefined) {
+    return "its running work wasn't checked";
+  }
+
+  if (row.busyWork) {
+    return `still running work (${row.busyWork})`;
+  }
+
+  return null;
 }
 
 /** A prompt this recent means the user may still be reading or typing there. */
@@ -802,17 +847,23 @@ export function withOutcomes(report, results) {
     ...report,
     chains: report.chains.map((c) => ({ ...c, predecessors: c.predecessors.map(settle) })),
     legacy: report.legacy.map(settle),
+    read: report.read.map(settle),
   };
 }
 
 /** Counts for the summary line and `--json`. */
 export function tidyCounts(report) {
-  const entries = [...report.chains.flatMap((c) => c.predecessors), ...report.legacy];
+  const entries = [
+    ...report.chains.flatMap((c) => c.predecessors),
+    ...report.legacy,
+    ...report.read,
+  ];
   const count = (test) => entries.filter(test).length;
 
   return {
     chains: report.chains.length,
     legacy: report.legacy.length,
+    read: report.read.length,
     planned: count((e) => ACTS.has(e.action)),
     skipped: count((e) => e.action === 'skip'),
     alreadyAway: count((e) => e.action === 'already away'),
@@ -848,6 +899,11 @@ export function tidyLines(report, { applied = false, now = Date.now(), backend =
 
   if (!report.chains.length && !report.legacy.length) {
     lines.push('no old sessions to tidy');
+  }
+
+  if (report.read.length) {
+    lines.push('finished, closes once you have seen all of it for 30 minutes');
+    lines.push(...report.read.map(entryLine));
   }
 
   if (report.notActed.length) {
@@ -932,7 +988,8 @@ function summaryLine(report, applied, backend = 'herdr') {
   const c = tidyCounts(report);
   const left = c.idleLeftOut ? `, ${c.idleLeftOut} left out` : '';
   const tail = `${c.idle} idle and ${c.exited} exited for your call${left}`;
-  const scope = `${c.chains} chain${c.chains === 1 ? '' : 's'}, ${c.legacy} legacy`;
+  const finished = c.read ? `, ${c.read} finished and read` : '';
+  const scope = `${c.chains} chain${c.chains === 1 ? '' : 's'}, ${c.legacy} legacy${finished}`;
   const already = c.alreadyAway ? `, ${c.alreadyAway} already away` : '';
   const unnamed = c.notNamed ? `, ${c.notNamed} not named` : '';
 

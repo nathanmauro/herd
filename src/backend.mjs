@@ -223,6 +223,7 @@ const ADDRESSED = {
   focus: 'first',
   close: 'all',
   away: 'all',
+  ack: 'all',
 };
 
 function optionValue(argv, name) {
@@ -279,9 +280,9 @@ export function addressesOf(command, argv) {
   }
 
   if (command === 'tidy') {
-    const value = argv.indexOf('--stale-days') + 1;
+    const values = ['--stale-days', '--every'].map((name) => argv.indexOf(name) + 1);
 
-    return argv.filter((a, i) => !a.startsWith('--') && !(value > 0 && i === value));
+    return argv.filter((a, i) => !a.startsWith('--') && !values.some((v) => v > 0 && i === v));
   }
 
   return [];

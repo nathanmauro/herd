@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { dropViews, lineOf, rowsOf, summaryOf, withForeground } from '../src/fleet.mjs';
 import { hookOf, lineageMap, protectedLookup } from '../src/hooks.mjs';
+import { advanceCursor, herdrMark, newestTurnOf, openBook, readStateOf } from '../src/cursor.mjs';
 import {
   autoLogLines,
   heldWorkOf,
@@ -117,6 +118,9 @@ function fake(options = {}) {
   const { held = {}, failing = [], self = 't-op' } = options;
   const { inUse = { ok: true, ids: [] }, focus = { ok: true, tab: null } } = options;
   const { prompts = {}, details = {} } = options;
+  // Read state and running work of finished current sessions; unread unless a test says so.
+  const { readStates = {}, busy = {} } = options;
+  const closedLog = [];
   // What the re-check before each step reads instead, once planning is done.
   const { later = {} } = options;
   const calls = [];
@@ -146,6 +150,14 @@ function fake(options = {}) {
       return detail;
     },
     heldWork: (row) => held[row.address] ?? null,
+    busyWork: (row) => busy[row.address] ?? null,
+    book: () => ({ path: null, cursors: new Map(), unseen: new Set() }),
+    readState: (row) => {
+      const states = now() ? (later.readStates ?? readStates) : readStates;
+
+      return states[row.address] ?? { read: false, since: null, why: 'unread' };
+    },
+    closed: (entry) => closedLog.push(entry),
     lastPrompt: (row) => {
       const read = now() ? (later.prompts ?? prompts) : prompts;
 
@@ -164,7 +176,7 @@ function fake(options = {}) {
     now: () => NOW,
   };
 
-  return { io, calls };
+  return { io, calls, closedLog };
 }
 
 const tidyJson = (argv, io) => JSON.parse(tidyReport([...argv, '--json'], io).text);
@@ -1011,6 +1023,7 @@ test('held work: the 2026-12-13 holders, watcher left out and context-guard awai
   const row = { address: 't8', session: 's8', path: transcript, program: 'claude' };
   const detail = { foreground: { pid: 42 } };
   const guard = guardWith(box, { items: [BASH_ITEM], transcript });
+
   const children = (...lines) => {
     const listing = box.file(`children-${lines.length}-${lines[0].length}`, lines.join('\n'));
 
@@ -1041,10 +1054,7 @@ test('--auto closes lineage-confirmed predecessors that pass, with no terminal o
 
   assert.equal(report.applied, true);
   assert.deepEqual(report.stopped, []);
-  assert.deepEqual(
-    calls.map(([, args]) => args.id).sort(),
-    ['tb1', 'tb2', 'tb6', 'tb8']
-  );
+  assert.deepEqual(calls.map(([, args]) => args.id).sort(), ['tb1', 'tb2', 'tb6', 'tb8']);
 
   // Old by name only stays for a person to read back.
   const [legacy] = report.legacy;
@@ -1122,7 +1132,11 @@ test('--auto closes at most its limit, oldest generations first', () => {
 test('--auto takes no addresses and never puts away', () => {
   const { io, calls } = fake();
 
-  for (const argv of [['--auto', 't1'], ['--auto', '--away'], ['--auto', '--apply']]) {
+  for (const argv of [
+    ['--auto', 't1'],
+    ['--auto', '--away'],
+    ['--auto', '--apply'],
+  ]) {
     const { text, failed } = tidyReport(argv, io);
 
     assert.equal(failed, true);
@@ -1141,4 +1155,209 @@ test('the unattended log keeps what closed or failed and the summary, not skips'
   assert.ok(lines.some((l) => /t2 .*->\s+failed/.test(l)));
   assert.ok(!lines.some((l) => /skip:/.test(l)));
   assert.match(lines.at(-1), /^tidy --auto: closed 3, failed 1/);
+});
+
+// A finished session read `minutes` ago and quiet since.
+const readFor = (minutes) => ({ read: true, since: NOW - minutes * 60000, why: null });
+
+const finishedEntry = (report, address) => report.read.find((e) => e.address === address);
+
+test('a finished session read for 30 minutes closes; unread ones are not listed', () => {
+  const readStates = { t7: readFor(45), t9: readFor(10) };
+  const report = tidyJson([], fake({ readStates }).io);
+
+  assert.equal(finishedEntry(report, 't7').action, 'close');
+  assert.equal(finishedEntry(report, 't9').action, 'skip');
+  assert.match(finishedEntry(report, 't9').why, /^read 10m ago; closes once read 30 minutes/);
+
+  // t5 and t10 are finished but unread: ordinary open tabs.
+  assert.deepEqual(report.read.map((e) => e.address).sort(), ['t7', 't9']);
+});
+
+test('a read session still running work, prompted lately, pinned or on screen stays', () => {
+  const readStates = {
+    t5: readFor(60),
+    t7: readFor(60),
+    t9: readFor(60),
+    t10: readFor(60),
+    t14: readFor(60),
+  };
+  const { io, calls } = fake({
+    readStates,
+    busy: { t7: 'processes: node' },
+    prompts: { t9: { at: NOW - 60000, known: true } },
+    details: { t14: { labels: { 'herdr.pinned': true }, foreground: { pid: 1 } } },
+    focus: { ok: true, tab: 'tb5' },
+  });
+  const report = tidyJson(['--auto'], io);
+  const why = (address) => finishedEntry(report, address).why;
+
+  assert.match(why('t7'), /^still running work \(processes: node\)/);
+  assert.match(why('t9'), /^user prompted it/);
+  assert.equal(why('t14'), 'pinned in Herdr.app');
+  assert.equal(why('t5'), 'on screen in Herdr.app now');
+  assert.match(why('t10'), /^the lineage hook's record for it names session s10-then/);
+
+  const kept = ['tb5', 'tb7', 'tb9', 'tb10', 'tb14'];
+
+  assert.ok(!calls.some(([, args]) => kept.includes(args.id)));
+});
+
+test('working and needs-you sessions are never finished, read or not', () => {
+  const app = {
+    spaces: [
+      {
+        id: 'sp',
+        name: 'p',
+        tabs: [
+          tab('tb1', 'A', terminal('t1', 'working')),
+          tab('tb2', 'B', terminal('t2', 'blocked')),
+        ],
+      },
+    ],
+  };
+  const feed = { sessions: [session('t1', 's1'), session('t2', 's2')] };
+  const readStates = { t1: readFor(60), t2: readFor(60) };
+  const { io, calls } = fake({ app, feed, lineage: {}, readStates });
+  const report = tidyJson(['--auto'], io);
+
+  assert.deepEqual(report.read, []);
+  assert.deepEqual(calls, []);
+});
+
+test('--auto closes a read session and logs it so it can be found and resumed', () => {
+  const { io, calls, closedLog } = fake({ readStates: { t7: readFor(45) } });
+
+  tidyJson(['--auto'], io);
+
+  assert.ok(calls.some(([command, args]) => command === 'tab.close' && args.id === 'tb7'));
+
+  const entry = closedLog.find((e) => e.address === 't7');
+
+  assert.equal(entry.session, 's7');
+  assert.equal(entry.path, '/p/s7.jsonl');
+  assert.equal(entry.why, 'finished and read');
+  assert.equal(closedLog.find((e) => e.address === 't1').why, 'replaced');
+});
+
+test('a read session that moved on between plan and close is left', () => {
+  const readStates = { t7: readFor(45) };
+  const later = { readStates: { t7: { read: false, since: null, why: 'unread: it moved on' } } };
+  const { io, calls } = fake({ readStates, later });
+  const report = tidyJson(['--auto'], io);
+
+  assert.ok(!calls.some(([, args]) => args.id === 'tb7'));
+  assert.match(finishedEntry(report, 't7').outcome, /^not done, changed since the plan: t7 unread/);
+});
+
+// Cursor file and transcript readers, on real files.
+function cursorBox(t) {
+  const box = scratch(t);
+  const turn = (minutes, uuid) =>
+    JSON.stringify({ type: 'assistant', uuid, timestamp: new Date(NOW - minutes * 60000) });
+  const transcript = (...lines) => box.file(`s-${lines.length}.jsonl`, `${lines.join('\n')}\n`);
+  const path = join(box.dir, 'cursor.jsonl');
+
+  return { box, turn, transcript, path, book: () => openBook(path) };
+}
+
+// hc get's turn count and Herdr's seen label for one terminal.
+const mark = (turn, seen) => ({ turn, labels: { 'herdr.seen': String(seen) } });
+
+test("Herdr's mark is read from hc get; a terminal with no turn yet has none", () => {
+  assert.deepEqual(herdrMark(mark(8, 8)), { turn: 8, seen: 8 });
+  assert.deepEqual(herdrMark({ turn: 3, labels: {} }), { turn: 3, seen: 0 });
+  assert.equal(herdrMark(mark(0, 0)), null);
+  assert.equal(herdrMark(null), null);
+});
+
+test('the newest turn is the latest timestamped row; untimed metadata does not count', (t) => {
+  const { turn, transcript } = cursorBox(t);
+  const path = transcript(turn(30, 'a'), turn(20, 'b'), '{"type":"permission-mode"}', 'not json');
+
+  assert.deepEqual(newestTurnOf(path), { at: NOW - 20 * 60000, turn: 'b' });
+  assert.equal(newestTurnOf(null), null);
+  assert.equal(newestTurnOf('/nonexistent/x.jsonl'), null);
+});
+
+// 2026-12-13: hc events showed `turn` bumped when a turn starts (a Codex worker mid first turn:
+// working, turn 1, seen 1), so a look while it worked leaves seen == turn after it finishes.
+test('a seen mark from a look mid-turn never makes the answer read', (t) => {
+  const { turn, transcript, book } = cursorBox(t);
+  const row = { address: 't7', session: 's7', path: transcript(turn(40, 'a'), turn(35, 'b')) };
+  const state = readStateOf(row, mark(3, 3), { book: book(), now: NOW });
+
+  assert.equal(state.read, false);
+  assert.match(state.why, /maybe only mid-turn; herd ack it/);
+  assert.deepEqual(book().cursors, new Map());
+});
+
+test('a finished turn herd saw unseen, then seen, moves the cursor', (t) => {
+  const { turn, transcript, book } = cursorBox(t);
+  const row = { address: 't7', session: 's7', path: transcript(turn(40, 'a'), turn(35, 'b')) };
+
+  // Finished, its answer not yet looked at: unread, and herd notes it.
+  assert.equal(readStateOf(row, mark(3, 2), { book: book(), now: NOW }).read, false);
+
+  // Looked at since: read from the moment herd recorded it, on disk.
+  assert.deepEqual(readStateOf(row, mark(3, 3), { book: book(), now: NOW + 5 }), {
+    read: true,
+    since: NOW + 5,
+    why: null,
+  });
+  assert.equal(book().cursors.get('s7').turn, 'b');
+  assert.equal(book().cursors.get('s7').how, 'herdr.seen');
+
+  // Read again later: since stays at the first record.
+  assert.equal(readStateOf(row, mark(3, 3), { book: book(), now: NOW + 99 }).since, NOW + 5);
+
+  // A new turn he hasn't looked at: unread, the tab open or closed.
+  const moved = { ...row, path: transcript(turn(40, 'a'), turn(35, 'b'), turn(1, 'c')) };
+
+  assert.equal(readStateOf(moved, mark(4, 3), { book: book(), now: NOW }).read, false);
+});
+
+test('a finished turn on screen counts as read', (t) => {
+  const { turn, transcript, book } = cursorBox(t);
+  const row = { address: 't7', session: 's7', path: transcript(turn(40, 'a')) };
+  const state = readStateOf(row, mark(1, 1), { book: book(), now: NOW, onScreen: true });
+
+  assert.equal(state.read, true);
+  assert.equal(book().cursors.get('s7').how, 'on screen');
+});
+
+test('the unseen note is per terminal, session and turn', (t) => {
+  const { turn, transcript, book } = cursorBox(t);
+  const path = transcript(turn(40, 'a'));
+
+  readStateOf({ address: 't7', session: 's7', path }, mark(2, 1), { book: book(), now: NOW });
+
+  // Another session in the same terminal (a /clear) at the same turn count proves nothing.
+  const other = { address: 't7', session: 's8', path };
+
+  assert.equal(readStateOf(other, mark(2, 2), { book: book(), now: NOW }).read, false);
+});
+
+test('ack moves the cursor by hand; a stale advance never moves it back', (t) => {
+  const { path, book } = cursorBox(t);
+  const open = book();
+  const options = { how: 'ack', terminal: 't7', now: NOW };
+
+  advanceCursor(open, 's7', { at: NOW - 1000, turn: 'b' }, options);
+  advanceCursor(open, 's7', { at: NOW - 5000, turn: 'a' }, options);
+
+  assert.equal(readFileSync(path, 'utf8').trim().split('\n').length, 1);
+  assert.equal(book().cursors.get('s7').turn, 'b');
+  assert.equal(book().cursors.get('s7').how, 'ack');
+});
+
+test('a session with no session id or no readable transcript is never read', (t) => {
+  const { book } = cursorBox(t);
+  const context = { book: book(), now: NOW, onScreen: true };
+
+  assert.equal(readStateOf({ address: 't7', session: null }, mark(3, 3), context).read, false);
+  assert.equal(
+    readStateOf({ address: 't7', session: 's7', path: null }, mark(3, 3), context).read,
+    false
+  );
 });

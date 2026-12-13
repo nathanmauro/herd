@@ -8,6 +8,7 @@ import { flags, stripHcPrefix } from './backend.mjs';
 import { focusedTab, herdrDo, json, run, terminalDetail } from './backends/herdr.mjs';
 import { deepOf, deepSummary } from './deep.mjs';
 import {
+  READ_GRACE_MS,
   RECENT_PROMPT_MS,
   awayPlan,
   closePlan,
@@ -21,6 +22,7 @@ import {
   tidyPlan,
   withOutcomes,
 } from './fleet.mjs';
+import { advanceCursor, newestTurnOf, openBook, readStateOf, recordClosed } from './cursor.mjs';
 import { hookJson, lineageHook, lineageMap, protectedLookup } from './hooks.mjs';
 import { feed, herdrWindow, liveRows } from './rows.mjs';
 import { classify } from './transcripts/search-shape.mjs';
@@ -80,6 +82,58 @@ export function close(argv) {
   return carry(plan, ['close', 'closed'], f.has('--dry'));
 }
 
+/**
+ * `herd ack <t…>`: the user has taken in everything these sessions produced (read back to him,
+ * say). Moves each one's read cursor to its newest turn and marks it seen in Herdr.app too.
+ */
+export function ack(argv) {
+  const f = flags(argv);
+
+  if (!f.rest.length) {
+    return 'usage: herd ack <t…>';
+  }
+
+  const rows = rowsOf(herdrWindow(), feed(), null);
+  const book = openBook();
+
+  return f.rest
+    .map(stripHcPrefix)
+    .map((address) =>
+      ackOne(
+        rows.find((r) => r.address === address),
+        address,
+        book
+      )
+    )
+    .join('\n');
+}
+
+function ackOne(row, address, book) {
+  if (!row?.session) {
+    process.exitCode = 1;
+
+    return `refused ${address}: ${row ? 'no session on record for it' : 'not in the window'}`;
+  }
+
+  const newest = newestTurnOf(row.path);
+
+  if (!newest) {
+    process.exitCode = 1;
+
+    return `refused ${address}: can't read its transcript`;
+  }
+
+  advanceCursor(book, row.session, newest, { how: 'ack', terminal: address, now: Date.now() });
+
+  const turn = terminalDetail(address)?.turn;
+
+  if (Number.isInteger(turn) && turn > 0) {
+    run('hc', ['label', address, `herdr.seen=${turn}`]);
+  }
+
+  return `read: ${address} ${row.space} / ${row.tab}, up to ${new Date(newest.at).toISOString()}`;
+}
+
 export function away(argv) {
   const f = flags(argv);
 
@@ -107,14 +161,24 @@ const HELD_TOOLS = {
  * agent. Anything that can't be read counts as still held.
  */
 export function heldWorkOf(row, detail, tools = HELD_TOOLS) {
-  const held = heldItemsOf(row, tools);
+  const parts = [heldItemsOf(row, tools), busyWorkOf(row, detail, tools)].filter(Boolean);
+
+  return parts.length ? parts.join('; ') : null;
+}
+
+/**
+ * What a session still runs, or null when nothing: child processes of its foreground (Claude
+ * Code's git watcher aside) and any live workflow or background agent in its transcript.
+ * Unreadable processes count as running.
+ */
+export function busyWorkOf(row, detail, tools = HELD_TOOLS) {
   const pid = detail?.foreground?.pid;
   const children = pid ? childrenOf(pid, tools.pgrep) : null;
   const processes = children ? null : "can't read its processes";
   const named = children?.length ? `processes: ${children.join(', ')}` : null;
   const live =
     row.path && row.program === 'claude' ? deepSummary(deepOf(row.path), Date.now()) : [];
-  const parts = [held, processes, named, ...live].filter(Boolean);
+  const parts = [processes, named, ...live].filter(Boolean);
 
   return parts.length ? parts.join('; ') : null;
 }
@@ -307,6 +371,10 @@ const TIDY_IO = {
   rows: liveRows,
   detail: terminalDetail,
   heldWork: (row, detail) => heldWorkOf(row, detail),
+  busyWork: (row, detail) => busyWorkOf(row, detail),
+  book: () => openBook(),
+  readState: (row, detail, context) => readStateOf(row, detail, context),
+  closed: (entry) => recordClosed(entry),
   lastPrompt: (row, since) => lastPromptOf(row.path, since),
   focus: focusedTab,
   inUse: () => protectedLookup(),
@@ -356,7 +424,7 @@ function stopsOf({ inUse, focus, lineage, self, apply, auto }) {
 }
 
 // What tidy needs to know about one row before planning. Only old sessions get the costly reads.
-function withFacts(row, io, { focus, since }) {
+function withFacts(row, io, { focus, since, book, now }) {
   if (!isAgent(row)) {
     return row;
   }
@@ -373,14 +441,43 @@ function withFacts(row, io, { focus, since }) {
   const pinned = labels && typeof labels === 'object' ? Boolean(labels['herdr.pinned']) : null;
   const facts = { ...row, pinned, focused: focus.ok && row.tabId === focus.tab };
 
-  if (!row.superseded || isExited(row)) {
+  if (isExited(row)) {
     return facts;
+  }
+
+  if (!row.superseded) {
+    return finishedFacts(facts, detail, io, { since, book, now });
   }
 
   facts.prompt = io.lastPrompt(row, since);
 
   if (row.holding) {
     facts.heldWork = detail ? io.heldWork(row, detail) : "can't read its terminal";
+  }
+
+  return facts;
+}
+
+// A finished current session's read state, and once it has been read long enough, its last
+// prompt and whatever it still runs. Working or needs-you sessions are left as they are.
+function finishedFacts(facts, detail, io, { since, book, now }) {
+  const finished = facts.status === 'done' || facts.status === 'idle';
+
+  if (!finished || !io.readState || !book || !detail) {
+    return facts;
+  }
+
+  facts.readState = io.readState(facts, detail, { book, now, onScreen: facts.focused });
+
+  const due = facts.readState.read && now - facts.readState.since >= READ_GRACE_MS;
+
+  if (due) {
+    facts.prompt = io.lastPrompt(facts, since);
+    facts.busyWork = io.busyWork(facts, detail);
+
+    if (facts.holding) {
+      facts.heldWork = io.heldWork(facts, detail);
+    }
   }
 
   return facts;
@@ -419,7 +516,9 @@ export function tidyReport(argv, io = TIDY_IO) {
       ? 'rex'
       : 'herdr');
   const only = named.length ? (backend === 'herdr' ? named.map(stripHcPrefix) : named) : null;
-  const checked = rows.map((r) => withFacts(r, io, { focus, since: now - RECENT_PROMPT_MS }));
+  const book = bookOf(io);
+  const facts = { focus, since: now - RECENT_PROMPT_MS, book, now };
+  const checked = rows.map((r) => withFacts(r, io, facts));
 
   let report = tidyPlan(checked, {
     lineage,
@@ -442,7 +541,7 @@ export function tidyReport(argv, io = TIDY_IO) {
   }
 
   if (apply) {
-    report = withOutcomes(report, applySteps(report.steps, checked, io, lineage));
+    report = withOutcomes(report, applySteps(report.steps, checked, io, { lineage, book }));
   }
 
   const counts = tidyCounts(report);
@@ -478,9 +577,9 @@ function namedAddresses(argv) {
  * tab, panes, status, foreground, focus or last prompt changed since the plan is left, with why.
  * A failed step is recorded and the rest still run.
  */
-function applySteps(steps, planned, io, lineage) {
+function applySteps(steps, planned, io, { lineage, book }) {
   return steps.map((s) => {
-    const changed = recheck(s, planned, io, lineage);
+    const changed = recheck(s, planned, io, { lineage, book });
 
     if (changed) {
       return { error: null, changed };
@@ -488,15 +587,58 @@ function applySteps(steps, planned, io, lineage) {
 
     try {
       io.act(s.command, s.args);
-
-      return { error: null };
     } catch (e) {
       return { error: e.stderr?.toString().trim() || e.message };
     }
+
+    for (const address of s.addresses) {
+      logClosed(
+        planned.find((r) => r.address === address),
+        io
+      );
+    }
+
+    return { error: null };
   });
 }
 
-function recheck(step, planned, io, lineage) {
+// The ledger of what tidy closed, so a closed session can be found and resumed. A failed write
+// is reported on stderr; the tab is already gone.
+function logClosed(row, io) {
+  if (!row || !io.closed) {
+    return;
+  }
+
+  try {
+    io.closed({
+      at: io.now(),
+      address: row.address,
+      session: row.session,
+      program: row.program,
+      path: row.path,
+      space: row.space,
+      tab: row.tab,
+      why: row.superseded ? 'replaced' : 'finished and read',
+    });
+  } catch (e) {
+    process.stderr.write(`herd: closed ${row.address} but couldn't log it (${e.message})\n`);
+  }
+}
+
+// The read book, or null when it can't be read: no session then counts as read.
+function bookOf(io) {
+  if (!io.book) {
+    return null;
+  }
+
+  try {
+    return io.book();
+  } catch {
+    return null;
+  }
+}
+
+function recheck(step, planned, io, { lineage, book }) {
   let rows;
   let focus;
 
@@ -514,7 +656,7 @@ function recheck(step, planned, io, lineage) {
     const after = rows.find((r) => r.address === address);
     const prompt = after ? io.lastPrompt(after, now - RECENT_PROMPT_MS) : null;
     const context = { rowsBefore: planned, rowsAfter: rows, focus, prompt, now };
-    const why = recheckRefusal(before, after, context);
+    const why = recheckRefusal(before, after, context) ?? stillRead(before, after, io, book);
 
     if (why) {
       return `${address} ${why}`;
@@ -522,6 +664,25 @@ function recheck(step, planned, io, lineage) {
   }
 
   return null;
+}
+
+// A finished session closes only if it is still all read now: a new turn since the plan stops it.
+function stillRead(before, after, io, book) {
+  if (before.superseded) {
+    return null;
+  }
+
+  let detail;
+
+  try {
+    detail = io.detail(after.address);
+  } catch {
+    return "can't read its terminal again";
+  }
+
+  const state = io.readState(after, detail, { book, now: io.now(), onScreen: false });
+
+  return state.read ? null : state.why;
 }
 
 export function tidy(argv) {

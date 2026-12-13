@@ -30,11 +30,21 @@ import { send } from './send.mjs';
 import { ambientVerify, resendCommand, sendsCommand } from './sends.mjs';
 import { restoreCommand, snapshotCommand } from './snapshot.mjs';
 import { t3d } from './t3.mjs';
-import { away, close, lastPromptOf, tidy, tidyReport } from './tidy.mjs';
+import { ack, away, close, lastPromptOf, tidy, tidyReport } from './tidy.mjs';
 import { mtimeOf, sessionOf, transcriptOf } from './transcripts/transcript.mjs';
 
 // Commands after which the shared rows no longer describe the window.
-const MUTATES = new Set(['send', 'resend', 'focus', 'close', 'away', 'tidy', 'restore', 'new']);
+const MUTATES = new Set([
+  'send',
+  'resend',
+  'focus',
+  'close',
+  'away',
+  'ack',
+  'tidy',
+  'restore',
+  'new',
+]);
 
 async function t3(argv) {
   const { out, code } = await t3d(argv, 'herd t3');
@@ -95,6 +105,7 @@ const COMMANDS = {
   focus,
   close,
   away,
+  ack,
   tidy,
   ...historyFor('herdr'),
   new: (argv) =>

@@ -23,6 +23,7 @@ export const t3Capabilities = {
   focus: 'no: T3 opens a project, not a thread, and raises the app',
   close: 'not yet built (archive is not shown to stop a running turn)',
   away: 'not yet built (settle is not shown to keep a thread running)',
+  ack: 'not yet built',
   tidy: 'not yet built',
   snapshot: 'no: T3 keeps every thread in its own server; nothing to record',
   restore: "no: T3 imports a project's last 30 days, not one session",

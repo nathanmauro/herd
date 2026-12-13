@@ -1288,6 +1288,7 @@ export const capabilities = {
   focus: 'partial: needs Rex.app Remote Control for session.select; refuses when the app refuses',
   close: 'yes (idle/done close directly; working/blocked/error/unknown need --working)',
   away: 'no: Rex has no hide-but-keep-running for a window',
+  ack: 'no: Rex has no seen mark to keep in step',
   tidy: 'partial: plan only; --apply refuses (Rex cannot say which tab its app shows)',
   snapshot: 'yes',
   restore: 'yes (a snapshot from any backend, into Rex sessions named after its spaces)',
