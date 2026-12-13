@@ -1,0 +1,7 @@
+status: 0
+--- stdout
+t1 · claude · just now
+asked: run the tests
+said: All 117 pass.
+--- calls
+["hc","get","t1","--json"]

@@ -1,0 +1,54 @@
+status: 0
+--- stdout
+[
+  {
+    "address": "t1",
+    "pane": "p1",
+    "app": "claude-code",
+    "status": "working",
+    "space": "atlas",
+    "tab": "build",
+    "tabId": "tab1",
+    "alone": true,
+    "views": [],
+    "settled": false,
+    "superseded": false,
+    "holding": false,
+    "session": "aaaaaaaa-1111-4222-8333-444444444444",
+    "lineage": null,
+    "foreground": "claude-code",
+    "path": "<HOME>/.claude/projects/-fixture-atlas/aaaaaaaa-1111-4222-8333-444444444444.jsonl",
+    "program": "claude",
+    "at": 1796032860000,
+    "unmatched": null
+  },
+  {
+    "address": "t2",
+    "pane": "p2",
+    "app": "claude-code",
+    "status": "idle",
+    "space": "atlas",
+    "tab": "review",
+    "tabId": "tab2",
+    "alone": true,
+    "views": [],
+    "settled": false,
+    "superseded": false,
+    "holding": false,
+    "session": null,
+    "lineage": null,
+    "foreground": "zsh",
+    "path": null,
+    "program": null,
+    "at": 0,
+    "unmatched": null
+  }
+]
+--- calls
+["hc","ls","--json"]
+["herdr-app","ls"]
+["hc","ls","--all","--json"]
+["hc","get","t1","--json"]
+["hc","get","t2","--json"]
+["hc","get","t3","--json"]
+["context-guard","terminals","--json"]

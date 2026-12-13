@@ -1,0 +1,20 @@
+status: 0
+--- stdout
+no old sessions to tidy
+agent exited, your call (the agent quit; its tab is a bare shell)
+  t2  atlas / review  claude-code  ->  herd close t2
+idle, your call (no activity in 3+ days)
+  none
+tidy plan: 0 to close, 0 skipped (0 chains, 0 legacy); 0 idle and 1 exited for your call.
+--- calls
+["context-guard","terminals","--json"]
+["bosun","attach","panel","--json"]
+["herdr-app","status"]
+["hc","ls","--json"]
+["herdr-app","ls"]
+["hc","ls","--all","--json"]
+["hc","get","t1","--json"]
+["hc","get","t1","--json"]
+["hc","get","t2","--json"]
+["hc","get","t2","--json"]
+["hc","get","t3","--json"]

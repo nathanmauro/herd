@@ -1,0 +1,244 @@
+// Golden record/replay tests for the Herdr backend: herd runs against recorded hc, herdr-app,
+// bosun and context-guard answers, and both what it prints and every call it makes must match
+// the goldens in fixtures/replay/. They were recorded before the backend extraction, so a
+// change in Herdr behavior shows up here. UPDATE_GOLDEN=1 rewrites them (only on purpose).
+import assert from 'node:assert/strict';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { test } from 'node:test';
+import { call, replayHome, runHerd } from './fixtures/replay-env.mjs';
+
+const GOLDEN = fileURLToPath(new URL('./fixtures/replay/', import.meta.url));
+const SESSION = 'aaaaaaaa-1111-4222-8333-444444444444';
+const PID = 999991;
+
+const WINDOW = {
+  spaces: [
+    {
+      id: 'sp1',
+      name: 'atlas',
+      folder: '/fixture/atlas',
+      tabs: [
+        {
+          id: 'tab1',
+          name: 'build',
+          terminals: [{ terminal: 't1', pane: 'p1', app: 'claude-code', status: 'working' }],
+        },
+        {
+          id: 'tab2',
+          name: 'review',
+          terminals: [{ terminal: 't2', pane: 'p2', app: 'claude-code', status: 'idle' }],
+        },
+        {
+          id: 'tab3',
+          name: 'shell',
+          terminals: [{ terminal: 't3', pane: 'p3', app: null, status: null }],
+        },
+      ],
+    },
+  ],
+};
+
+const TERMINALS = {
+  terminals: [
+    { address: 't1', agent: 'claude-code' },
+    { address: 't2', agent: 'zsh' },
+    { address: 't3', agent: 'zsh' },
+  ],
+};
+
+const LAUNCH = ['/bin/zsh', '-lic', '"$@"; exec "$0" -li', '/bin/zsh', 'claude', '--model', 'opus'];
+
+const DETAIL = {
+  t1: {
+    address: 't1',
+    state: 'live',
+    argv: LAUNCH,
+    foreground: { pid: PID, argv: ['claude', '--model', 'opus'], cwd: '/fixture/atlas' },
+    labels: { 'herdr.space': 'sp1', where: 'atlas: build' },
+  },
+  t2: {
+    address: 't2',
+    state: 'live',
+    argv: LAUNCH,
+    foreground: { pid: 999992, argv: ['-zsh'], cwd: '/fixture/atlas' },
+    labels: { 'herdr.space': 'sp1' },
+  },
+  t3: {
+    address: 't3',
+    state: 'live',
+    argv: ['/bin/zsh', '-li'],
+    foreground: { pid: 999993, argv: ['-zsh'], cwd: '/fixture/atlas' },
+    labels: { 'herdr.space': 'sp1' },
+  },
+};
+
+function fixture() {
+  const calls = [
+    call('hc', ['ls', '--json'], TERMINALS),
+    call('hc', ['ls', '--all', '--json'], TERMINALS),
+    call('herdr-app', ['ls'], WINDOW),
+    call('herdr-app', ['status'], { tab: 'tab1' }),
+    call('context-guard', ['terminals', '--json'], {}),
+    call('bosun', ['attach', 'panel', '--json'], { phase: 'off' }),
+    call('hc', ['read', 't1'], 'line one\nline two\n❯ \n'),
+    call('herdr-app', ['do', 'agent.focus', '{"terminal":"t1"}'], {}),
+  ];
+
+  for (const [address, detail] of Object.entries(DETAIL)) {
+    calls.push(call('hc', ['get', address, '--json'], detail));
+  }
+
+  return { calls };
+}
+
+// The Claude session t1 runs: its pid record and a transcript with one exchange.
+function seedSession(home) {
+  const sessions = join(home, '.claude/sessions');
+  const project = join(home, '.claude/projects/-fixture-atlas');
+
+  mkdirSync(sessions, { recursive: true });
+  mkdirSync(project, { recursive: true });
+  writeFileSync(
+    join(sessions, `${PID}.json`),
+    JSON.stringify({ pid: PID, sessionId: SESSION, cwd: '/fixture/atlas', name: 'build' })
+  );
+
+  const rows = [
+    {
+      parentUuid: null,
+      type: 'user',
+      sessionId: SESSION,
+      timestamp: '2026-11-30T10:00:00.000Z',
+      message: { role: 'user', content: 'run the tests' },
+    },
+    {
+      parentUuid: 'u1',
+      type: 'assistant',
+      sessionId: SESSION,
+      timestamp: '2026-11-30T10:01:00.000Z',
+      message: { role: 'assistant', content: [{ type: 'text', text: 'All 117 pass.' }] },
+    },
+  ];
+
+  writeFileSync(
+    join(project, `${SESSION}.jsonl`),
+    rows.map((r) => JSON.stringify(r)).join('\n') + '\n'
+  );
+}
+
+// Paths and clocks that differ per run.
+function normalized(text, home) {
+  return text
+    .split(home)
+    .join('<HOME>')
+    .replace(/\d{4}-\d\d-\d\dT\d\d[:-]\d\d[:-]\d\d(\.\d+)?Z/g, '<TS>')
+    .replace(/\b\d+(m|h|d) ago\b/g, '<AGE> ago')
+    .replace(/· \d+(m|h|d)\b/g, '· <AGE>');
+}
+
+// search-feed reads terminals with concurrent `hc get` calls, so each run of them is sorted.
+function steadyOrder(calls) {
+  const out = [];
+  let run = [];
+  const isGet = (c) => c[0] === 'hc' && c[1] === 'get';
+
+  const flush = () => {
+    out.push(...run.sort());
+    run = [];
+  };
+
+  for (const c of calls.map((x) => JSON.stringify(x))) {
+    if (isGet(JSON.parse(c))) {
+      run.push(c);
+      continue;
+    }
+
+    flush();
+    out.push(c);
+  }
+
+  flush();
+
+  return out;
+}
+
+function transcriptOf(result, home) {
+  const calls = steadyOrder(result.calls).join('\n');
+
+  return normalized(
+    `status: ${result.status}\n--- stdout\n${result.stdout}--- calls\n${calls}\n`,
+    home
+  );
+}
+
+function golden(name, actual) {
+  const file = join(GOLDEN, `herdr-${name}.txt`);
+
+  if (process.env.UPDATE_GOLDEN === '1') {
+    mkdirSync(GOLDEN, { recursive: true });
+    writeFileSync(file, actual);
+
+    return;
+  }
+
+  assert.equal(actual, readFileSync(file, 'utf8'), `golden ${name} differs`);
+}
+
+const CASES = [
+  ['ls', ['ls', '--fresh']],
+  ['ls-json', ['ls', '--json', '--fresh']],
+  ['ls-all', ['--all', '--fresh']],
+  ['last', ['last', 't1']],
+  ['read', ['read', 't1', '2']],
+  ['focus', ['focus', 't1']],
+  ['away-dry', ['away', 't3', '--dry']],
+  ['close-dry', ['close', 't3', '--dry']],
+  ['tidy', ['tidy']],
+  ['snapshot', ['snapshot']],
+];
+
+for (const [name, argv] of CASES) {
+  test(`herdr replay: herd ${argv.join(' ')}`, (t) => {
+    const env = replayHome(t);
+
+    seedSession(env.home);
+    golden(name, transcriptOf(runHerd(env, argv, fixture(), { HC_TERMINAL_ID: 't99' }), env.home));
+  });
+}
+
+test('herdr replay: snapshot then restore (dry, --force, --apply)', (t) => {
+  const env = replayHome(t);
+  const extra = { HC_TERMINAL_ID: 't99' };
+  const recorded = fixture();
+
+  recorded.calls.push(
+    call('herdr-app', ['do', 'tab.new', JSON.stringify(restoreArgs())], { terminal: 't9' })
+  );
+  seedSession(env.home);
+  runHerd(env, ['snapshot'], recorded, extra);
+
+  const dry = runHerd(env, ['restore'], recorded, extra);
+  const forced = runHerd(env, ['restore', '--force'], recorded, extra);
+  const applied = runHerd(
+    env,
+    ['restore', '--apply', '--force', SESSION.slice(0, 8)],
+    recorded,
+    extra
+  );
+
+  golden('restore-dry', transcriptOf(dry, env.home));
+  golden('restore-force', transcriptOf(forced, env.home));
+  golden('restore-apply', transcriptOf(applied, env.home));
+});
+
+function restoreArgs() {
+  return {
+    name: 'build',
+    folder: '/fixture/atlas',
+    argv: ['claude', '--model', 'opus', '--resume', SESSION],
+    focus: false,
+    space: 'sp1',
+  };
+}

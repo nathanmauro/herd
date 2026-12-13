@@ -1,0 +1,121 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     viewBox="0 0 1200 360" width="1200" height="360" role="img" aria-labelledby="title desc">
+  <title id="title">Herd</title>
+  <desc id="desc">Three horses gallop across a striped sun. Rex, Herdr and T3 Code.</desc>
+  <defs>
+    <linearGradient id="sun" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#ffcc83"/>
+      <stop offset=".65" stop-color="#fe7757"/>
+      <stop offset="1" stop-color="#fb5248"/>
+    </linearGradient>
+    <linearGradient id="dusk" x2="1" y2=".25">
+      <stop stop-color="#071c24"/>
+      <stop offset="1" stop-color="#12383a"/>
+    </linearGradient>
+    <pattern id="stripes" width="1" height="8" patternUnits="userSpaceOnUse">
+      <rect width="1" height="3" fill="#0e2e34"/>
+    </pattern>
+    <clipPath id="disc">
+      <circle cx="932" cy="171" r="148"/>
+    </clipPath>
+
+    <!-- The three horses share a single cut-paper silhouette. -->
+    <g id="horse" fill="currentColor">
+      <path opacity=".55" d="M170 117 Q171 149 154 165 L142 175 182 196 191 197
+        201 208 184 207 171 201 123 186 Q115 181 121 168 L135 125 Z"/>
+      <path opacity=".62" d="M281 113 Q310 132 323 156 Q330 165 321 172
+        L278 190 268 205 256 205 262 188 271 184 304 161 268 142 Z"/>
+      <path d="M147 94 C108 66 69 127 8 98 Q51 128 96 106
+        Q54 132 27 123 Q54 145 95 119 C68 143 55 136 39 148
+        C94 147 108 106 146 109 Z"/>
+      <path d="M131 103 C154 74 182 78 208 84 Q232 90 267 66
+        C284 52 298 39 318 37 L331 17 332 35 346 21 341 43
+        Q353 45 357 58 L385 80 Q392 89 381 97 L374 102 361 96
+        L358 91 342 90 Q325 95 318 80 Q312 92 313 106
+        C319 126 299 144 276 143 Q234 162 185 139
+        Q173 154 151 156 L103 178 70 199 60 209 43 209 49 198 62 193
+        L94 167 128 143 Q118 118 131 103 Z"/>
+      <path d="M269 120 Q287 114 305 130 L336 148 382 159 396 169
+        421 177 427 191 408 187 398 178 382 174 334 163
+        Q326 163 321 158 L282 145 Z"/>
+      <path d="M331 40 C310 21 284 48 241 36 Q260 49 286 45
+        C232 63 235 47 202 58 Q225 56 262 65 Q238 75 219 73
+        Q250 82 271 71 Z"/>
+      <g fill="#0b2b32">
+        <path d="M146 103 Q173 82 192 103 Q168 94 172 125
+          Q155 149 131 150 Q169 127 146 103 Z"/>
+        <path d="M192 121 Q239 148 271 118 Q262 137 278 139
+          Q232 155 192 121 Z"/>
+        <path d="M268 89 Q302 52 315 53 Q285 72 282 116 L300 139
+          Q280 132 272 122 Q270 101 284 79 Z"/>
+        <path d="M319 64 Q330 84 344 83 Q329 98 319 77 Z"/>
+        <path d="M340 58 353 60 347 63 343 62 Z M374 85 383 84 380 89 Z"/>
+        <path d="M48 198 61 200 57 210 41 210 Z M414 177 422 176 430 193 416 189 Z"/>
+      </g>
+    </g>
+
+    <g id="wind" fill="none" stroke-width="1.5" stroke-linecap="round">
+      <path d="M14 127 Q63 147 114 110 M67 92 Q84 93 105 87"/>
+      <path d="M172 66 Q210 57 225 66 M227 26 Q263 38 284 32"/>
+    </g>
+  </defs>
+
+  <rect width="1200" height="360" fill="url(#dusk)"/>
+  <g fill="none" stroke="#98dac6" stroke-width="1" opacity=".18">
+    <circle cx="932" cy="171" r="166"/>
+    <circle cx="932" cy="171" r="182"/>
+    <circle cx="932" cy="171" r="200"/>
+    <circle cx="932" cy="171" r="222"/>
+  </g>
+  <g clip-path="url(#disc)">
+    <rect x="784" y="23" width="296" height="296" fill="url(#sun)"/>
+    <rect x="784" y="152" width="296" height="168" fill="url(#stripes)"/>
+  </g>
+  <g fill="#ffdda1">
+    <path d="M643 40 l2 8 8 2 -8 2 -2 8 -2 -8 -8 -2 8 -2 Z"/>
+    <path d="M1132 85 l2 7 7 2 -7 2 -2 7 -2 -7 -7 -2 7 -2 Z"/>
+    <circle cx="534" cy="100" r="2"/>
+    <circle cx="736" cy="43" r="2"/>
+    <circle cx="1106" cy="52" r="1.5"/>
+  </g>
+
+  <path fill="#072129" d="M0 342 Q612 362 1200 220 V360 H0 Z"/>
+  <path fill="#061a22" d="M0 350 Q728 309 1200 273 V360 H0 Z"/>
+  <g fill="none" stroke-linecap="round" stroke-width="2">
+    <path stroke="#398c89" d="M517 197 644 182 M390 320 686 288 M575 96 604 92"/>
+    <path stroke="#f18356" d="M540 259 770 231 M574 261 801 241 M1065 235 1157 218"/>
+    <path stroke="#d7dfa8" d="M540 324 861 302 M692 323 979 303 M904 320 1150 299"/>
+  </g>
+  <g transform="translate(521 56) scale(.62) rotate(-7 200 100)">
+    <use xlink:href="#wind" stroke="#75dabd"/>
+    <use xlink:href="#horse" color="#5ac6b2"/>
+  </g>
+  <g transform="translate(591 85) scale(.82) rotate(-3 200 100)">
+    <use xlink:href="#wind" stroke="#ee9156"/>
+    <use xlink:href="#horse" color="#ff9053" stroke="#0b2b32" stroke-width="5"
+         stroke-linejoin="round" paint-order="stroke"/>
+  </g>
+  <g transform="translate(720 103) rotate(-2 200 100)">
+    <use xlink:href="#wind" stroke="#fff0c7"/>
+    <use xlink:href="#horse" color="#fff2ce" stroke="#0b2b32" stroke-width="5"
+         stroke-linejoin="round" paint-order="stroke"/>
+  </g>
+
+  <!-- Draw the wordmark as paths to keep the same spacing in every README viewer. -->
+  <g transform="translate(80 110) skewX(-9)" fill="#fff2ce" fill-rule="evenodd">
+    <path d="M0 0 H32 V45 H69 V0 H101 V118 H69 V73 H32 V118 H0 Z"/>
+    <path d="M113 0 H202 V26 H145 V46 H195 V71 H145 V92 H202 V118 H113 Z"/>
+    <path d="M214 0 H273 Q316 0 316 40 Q316 66 293 75 L320 118 H283 L261 80
+      H246 V118 H214 Z M246 26 V55 H269 Q284 55 284 40 Q284 26 269 26 Z"/>
+    <path d="M328 0 H378 Q439 0 439 59 Q439 118 378 118 H328 Z
+      M360 27 V91 H377 Q406 91 406 59 Q406 27 377 27 Z"/>
+  </g>
+  <g font-family="Menlo, Consolas, monospace" font-size="17" letter-spacing="3" fill="#ebf6de">
+    <circle cx="69" cy="268" r="5" fill="#67d6bd"/>
+    <text x="85" y="274">REX</text>
+    <circle cx="175" cy="268" r="5" fill="#ff9053"/>
+    <text x="191" y="274">HERDR</text>
+    <circle cx="310" cy="268" r="5" fill="#fff2ce"/>
+    <text x="326" y="274">T3 CODE</text>
+  </g>
+</svg>

@@ -1,0 +1,45 @@
+Herd   •   Coding sessions across Rex, Herdr and T3 Code
+
+  herd demo [--json]                       Try five fictional sessions offline
+  herd overview [rex herdr t3] [--fresh]   Combine lists, defaulting to Rex and Herdr
+  herd --backend rex ls                    See live Rex sessions
+  herd --backend herdr tidy                Review the cleanup plan
+  herd --backend t3 ls                     List recent threads
+
+Usage
+  herd [--backend rex|herdr|t3] <command> [options]
+
+Choose a backend for one call with --backend or set ~/.config/herd/backend.
+The default is Herdr. A target from another backend is refused.
+Use "herd --backend rex backend" to check which commands Rex supports.
+
+Inspect
+  herd ls [--all] [--fresh] [--old] [--json]     List sessions. --all includes shells.
+  herd get <t> [--json]                          Inspect a terminal and foreground agent
+  herd self [--json]                             Identify this terminal
+  herd read <t> [--lines N] [--json]             Read screen text or recent T3 messages
+  herd last <t> [--long]                         Read the last exchange
+  herd deep <t> [--long]                         Inspect Claude workflows and subagents
+  herd search <query> [--herdr]                  Search local transcripts
+  herd recent [n]                                Recent conversations
+
+Interact
+  herd focus <t>                                 Show a session
+  herd send [--expect-session ID] <t> -- <text>  Send a message and check delivery
+  herd sends [--unconfirmed] [--json]            Check the local delivery log
+  herd resend <send-id> [--to <t>]               Explicitly repeat a logged message
+  herd type <t> [--paste] <text>                 Type without pressing Enter
+  herd keys <t> <keys…>                          Send key events
+  herd new <folder> [--name NAME] [-- <argv…>]   Open an agent tab
+
+Manage
+  herd snapshot [--json]                         Save resumable session metadata
+  herd restore [--from FILE] [--apply]           Plan a restore or perform it
+  herd tidy [--apply] [ids…] [--json]            Review superseded sessions
+  herd close <ids…> [--dry]                      Close only the named sessions
+  herd away <ids…> [--dry]                       Hide Herdr tabs and keep them running
+  herd backend                                   Print this backend's capabilities
+
+"herd overview --json" emits the sessions each backend could list.
+Unavailable sources return exit code 5. Tidy previews unless you pass --apply.
+On Herdr, tidy --apply without addresses acts on every eligible session.

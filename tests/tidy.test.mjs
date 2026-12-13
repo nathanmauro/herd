@@ -1,0 +1,916 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { dropViews, lineOf, rowsOf, summaryOf, withForeground } from '../src/fleet.mjs';
+import { bosunLookup, lineageMap } from '../src/guard.mjs';
+import { heldWorkOf, lastPromptOf, tidyReport } from '../src/tidy.mjs';
+
+const DAY = 24 * 3600 * 1000;
+const NOW = 100 * DAY;
+
+// hc sees the agent itself in front unless a test says otherwise.
+const terminal = (address, status, app = 'claude-code', foreground = app) => ({
+  terminal: address,
+  pane: `p-${address}`,
+  status,
+  app,
+  foreground,
+});
+
+const tab = (id, name, ...terminals) => ({ id, name, terminals });
+
+// Rotations keep the tab name, so chains share one; only the map tells them apart.
+const APP = {
+  spaces: [
+    {
+      id: 'sp1',
+      name: 'example-project',
+      tabs: [
+        tab('tb1', 'UI: box', terminal('t1', 'done')),
+        tab('tb2', 'UI: box', terminal('t2', 'idle')),
+        tab('tb3', 'UI: box', terminal('t3', 'working')),
+        tab('tb4', 'UI: voice', terminal('t4', 'working')),
+        tab('tb5', 'UI: voice', terminal('t5', 'idle')),
+      ],
+    },
+    {
+      id: 'sp2',
+      name: 'atlas',
+      tabs: [
+        tab('tb6', 'CKPT: guard', terminal('t6', 'idle')),
+        tab('tb7', 'CKPT: guard', terminal('t7', 'done')),
+        tab('tb8', 'CKPT: hold', terminal('t8', 'done')),
+        tab('tb9', 'CKPT: hold', terminal('t9', 'idle')),
+        tab('tb10', 'CKPT: reused', terminal('t10', 'idle')),
+        tab('tb11', 'old→t3 UI: box early', terminal('t11', 'idle')),
+        tab('tb12', 'DEMO: stale', terminal('t12', 'idle')),
+        tab('tb13', 'DEMO: no transcript', terminal('t13', 'idle')),
+        tab('tb14', 'DEMO: yesterday', terminal('t14', 'done')),
+      ],
+    },
+  ],
+};
+
+const session = (address, id, mtime = NOW - DAY / 2) => ({
+  address,
+  id,
+  path: `/p/${id}.jsonl`,
+  program: 'claude',
+  mtime,
+});
+
+const FEED = {
+  sessions: [
+    session('t1', 's1'),
+    session('t2', 's2'),
+    session('t3', 's3'),
+    session('t4', 's4'),
+    session('t5', 's5'),
+    session('t6', 's6'),
+    session('t7', 's7'),
+    session('t8', 's8'),
+    session('t9', 's9'),
+    session('t10', 's10-now'),
+    session('t11', 's11'),
+    session('t12', 's12', NOW - 5 * DAY),
+    session('t14', 's14', NOW - DAY),
+  ],
+};
+
+const record = (session, lineage, generation, state = 'frozen') => ({
+  session,
+  lineage,
+  generation,
+  generations: 3,
+  state,
+});
+
+const MAP = {
+  t1: record('s1', 'L-box', 1),
+  t2: record('s2', 'L-box', 2),
+  t3: record('s3', 'L-box', 3, 'tip'),
+  t4: record('s4', 'L-voice', 1),
+  t5: record('s5', 'L-voice', 2, 'tip'),
+  t6: record('s6', 'L-guard', 1),
+  t7: record('s7', 'L-guard', 2, 'tip'),
+  t8: record('s8', 'L-hold', 1, 'holding'),
+  t9: record('s9', 'L-hold', 2, 'tip'),
+  // t10 once held an older session of a lineage that moved on; it runs another one now.
+  t10: record('s10-then', 'L-reused', 1),
+  t99: record('s99', 'L-reused', 2, 'tip'),
+};
+
+// A terminal hc can read, unpinned, with a foreground process.
+const DETAIL = { labels: {}, foreground: { pid: 1 } };
+
+function fake(options = {}) {
+  const { app = APP, feed = FEED, lineage = MAP } = options;
+  // The operator's own terminal: known, and not one of the tabs in APP.
+  const { held = {}, failing = [], self = 't-op' } = options;
+  const { bosun = { ok: true, ids: [] }, focus = { ok: true, tab: null } } = options;
+  const { prompts = {}, details = {} } = options;
+  // What the re-check before each step reads instead, once planning is done.
+  const { later = {} } = options;
+  const calls = [];
+  let reads = 0;
+  const now = () => reads > 1;
+
+  const io = {
+    window: () => {
+      reads += 1;
+
+      if (now() && later.window instanceof Error) {
+        throw later.window;
+      }
+
+      return now() ? (later.app ?? app) : app;
+    },
+    sessions: () => feed,
+    lineage: () => lineage,
+    rows: (window, sessions, map) => rowsOf(window, sessions, map),
+    detail: (address) => {
+      const detail = details[address] ?? DETAIL;
+
+      if (detail instanceof Error) {
+        throw detail;
+      }
+
+      return detail;
+    },
+    heldWork: (row) => held[row.address] ?? null,
+    lastPrompt: (row) => {
+      const read = now() ? (later.prompts ?? prompts) : prompts;
+
+      return read[row.address] ?? { at: null, known: true };
+    },
+    focus: () => (now() ? (later.focus ?? focus) : focus),
+    act: (command, args) => {
+      calls.push([command, args]);
+
+      if (failing.includes(args.id)) {
+        throw new Error(`${command}: no such tab`);
+      }
+    },
+    self: () => self,
+    bosun: () => bosun,
+    now: () => NOW,
+  };
+
+  return { io, calls };
+}
+
+const tidyJson = (argv, io) => JSON.parse(tidyReport([...argv, '--json'], io).text);
+
+const verdicts = (report) => {
+  const entries = [...report.chains.flatMap((c) => c.predecessors), ...report.legacy];
+
+  return Object.fromEntries(entries.map((e) => [e.address, e.why ? `skip` : e.action]));
+};
+
+test('plan mode makes no mutating call', () => {
+  const { io, calls } = fake();
+  const { text, failed } = tidyReport([], io);
+
+  assert.deepEqual(calls, []);
+  assert.equal(failed, false);
+  assert.match(text, /^tidy plan: 5 to close, 1 skipped/m);
+});
+
+test('a three-generation chain keeps the newest and closes the two older', () => {
+  const report = tidyJson([], fake().io);
+  const box = report.chains.find((c) => c.lineage === 'L-box');
+
+  assert.deepEqual(box.keep, {
+    address: 't3',
+    generation: 3,
+    space: 'example-project',
+    tab: 'UI: box',
+    status: 'working',
+  });
+  assert.equal(box.recorded, 3);
+  assert.deepEqual(
+    box.predecessors.map((e) => [e.address, e.generation, e.action]),
+    [
+      ['t2', 2, 'close'],
+      ['t1', 1, 'close'],
+    ]
+  );
+});
+
+test('the newest of a lineage is never old, even under a legacy name', () => {
+  const app = { spaces: [{ name: 'x', tabs: [tab('tb1', 'old→t0 X', terminal('t3', 'idle'))] }] };
+  const [row] = rowsOf(app, FEED, MAP);
+
+  assert.equal(row.superseded, false);
+});
+
+test('a working predecessor is skipped', () => {
+  const report = tidyJson([], fake().io);
+  const [voice] = report.chains.find((c) => c.lineage === 'L-voice').predecessors;
+
+  assert.equal(voice.action, 'skip');
+  assert.match(voice.why, /^working; confirm the target/);
+});
+
+test('the own tab is skipped', () => {
+  const report = tidyJson([], fake({ self: 't6' }).io);
+  const [own] = report.chains.find((c) => c.lineage === 'L-guard').predecessors;
+
+  assert.equal(own.action, 'skip');
+  assert.equal(own.why, "that's this session");
+});
+
+test('a stale holding marker does not block, live held work does', () => {
+  const stale = tidyJson([], fake().io);
+  const live = tidyJson([], fake({ held: { t8: 'processes: bash' } }).io);
+  const holder = (report) => report.chains.find((c) => c.lineage === 'L-hold').predecessors[0];
+
+  assert.equal(holder(stale).state, 'holding');
+  assert.equal(holder(stale).action, 'close');
+  assert.equal(holder(live).action, 'skip');
+  assert.match(holder(live).why, /^still holding live work \(processes: bash\)/);
+});
+
+test('only holders are checked for held work', () => {
+  const checked = [];
+  const { io } = fake();
+
+  tidyReport([], { ...io, heldWork: (row) => checked.push(row.address) && null });
+
+  assert.deepEqual(checked, ['t8']);
+});
+
+test('a terminal whose live session does not match the record is not marked', () => {
+  const rows = rowsOf(APP, FEED, MAP);
+  const reused = rows.find((r) => r.address === 't10');
+
+  assert.equal(reused.superseded, false);
+  assert.equal(reused.lineage, null);
+  assert.equal(verdicts(tidyJson([], fake().io)).t10, undefined);
+});
+
+test('a legacy old→ tab with no record is picked up', () => {
+  const report = tidyJson([], fake().io);
+
+  assert.deepEqual(
+    report.legacy.map((e) => [e.address, e.action]),
+    [['t11', 'close']]
+  );
+});
+
+test('--away settles and never closes', () => {
+  const { io, calls } = fake();
+  const { text, failed } = tidyReport(['--apply', '--away'], io);
+
+  assert.equal(failed, false);
+  assert.ok(calls.length > 0);
+  assert.ok(calls.every(([command]) => command === 'tab.settle'));
+  assert.match(text, /t1 {2}example-project \/ UI: box {2}gen 1 · done · frozen {2}-> {2}put away/);
+});
+
+// The app with one terminal's status swapped, or without some tabs.
+const withStatus = (address, status) => ({
+  spaces: APP.spaces.map((space) => ({
+    ...space,
+    tabs: space.tabs.map((t) => ({
+      ...t,
+      terminals: t.terminals.map((x) => (x.terminal === address ? { ...x, status } : x)),
+    })),
+  })),
+});
+
+const withoutTabs = (...ids) => ({
+  spaces: APP.spaces.map((space) => ({
+    ...space,
+    tabs: space.tabs.filter((t) => !ids.includes(t.id)),
+  })),
+});
+
+test('--away leaves working and needs-you predecessors in sight', () => {
+  const { io, calls } = fake({ app: withStatus('t2', 'blocked') });
+  const report = tidyJson(['--apply', '--away'], io);
+  const settled = calls.map(([, args]) => args.id);
+  const box = report.chains.find((c) => c.lineage === 'L-box');
+  const voice = report.chains.find((c) => c.lineage === 'L-voice');
+
+  assert.deepEqual(settled, ['tb1', 'tb6', 'tb8', 'tb11']);
+  assert.match(box.predecessors[0].why, /^needs you; confirm the target/);
+  assert.match(voice.predecessors[0].why, /^working; confirm the target/);
+});
+
+test('when the newest generation is gone, the newest open one is kept', () => {
+  const report = tidyJson([], fake({ app: withoutTabs('tb3') }).io);
+  const box = report.chains.find((c) => c.lineage === 'L-box');
+  const rows = rowsOf(withoutTabs('tb3'), FEED, MAP);
+
+  assert.equal(box.keep.address, 't2');
+  assert.equal(box.keep.generation, 2);
+  assert.equal(box.recorded, 3);
+  assert.deepEqual(
+    box.predecessors.map((e) => [e.address, e.action]),
+    [['t1', 'close']]
+  );
+  assert.equal(rows.find((r) => r.address === 't2').superseded, false);
+});
+
+test('a newest generation whose terminal now runs another session does not count', () => {
+  const feed = {
+    sessions: FEED.sessions.map((s) => (s.address === 't3' ? session('t3', 'x') : s)),
+  };
+  const { io } = fake({ feed });
+  const box = tidyJson([], io).chains.find((c) => c.lineage === 'L-box');
+  const lines = tidyReport([], io).text.split('\n');
+
+  assert.equal(box.keep.address, 't2');
+  assert.ok(lines.includes('chain L-box · newest gen 2 open (gen 3 not in the window)'));
+});
+
+test('a chain with only its newest open is left alone', () => {
+  const report = tidyJson([], fake({ app: withoutTabs('tb1', 'tb2') }).io);
+
+  assert.equal(
+    report.chains.find((c) => c.lineage === 'L-box'),
+    undefined
+  );
+});
+
+test('an unreadable map falls back to the legacy prefix', () => {
+  const rows = rowsOf(APP, FEED, null);
+  const report = tidyJson([], fake({ lineage: null }).io);
+
+  assert.deepEqual(
+    rows.filter((r) => r.superseded).map((r) => r.address),
+    ['t11']
+  );
+  assert.equal(report.lineageRead, false);
+  assert.deepEqual(report.chains, []);
+  assert.deepEqual(
+    report.legacy.map((e) => e.address),
+    ['t11']
+  );
+});
+
+test('a failing close is reported and the rest still run', () => {
+  const { io, calls } = fake({ failing: ['tb2'] });
+  const { text, failed } = tidyReport(['--apply'], io);
+
+  assert.equal(failed, true);
+  assert.deepEqual(
+    calls.map(([, args]) => args.id),
+    ['tb1', 'tb2', 'tb6', 'tb8', 'tb11']
+  );
+  assert.match(text, /t2 .* {2}-> {2}failed: tab\.close: no such tab/);
+  assert.match(text, /t1 .* {2}-> {2}closed/);
+  assert.match(text, /^tidy: closed 4, failed 1, skipped 1/m);
+});
+
+test('idle sessions are listed, never acted on, and ageless ones are counted out', () => {
+  const { io, calls } = fake();
+  const report = tidyJson(['--apply', '--stale-days', '2'], io);
+  const closed = calls.map(([, args]) => args.id);
+
+  assert.deepEqual(report.idle, [
+    {
+      address: 't12',
+      space: 'atlas',
+      tab: 'DEMO: stale',
+      status: 'idle',
+      at: NOW - 5 * DAY,
+      age: '5d',
+      command: 'herd close t12',
+    },
+  ]);
+  assert.equal(report.idleLeftOut, 1);
+  assert.ok(!closed.includes('tb12'));
+});
+
+test('the human plan reads chain by chain, then legacy, idle and one summary line', () => {
+  const lines = tidyReport(['--stale-days', '2'], fake().io).text.split('\n');
+
+  assert.deepEqual(lines.slice(0, 4), [
+    'chain L-box · newest gen 3',
+    '  t3  example-project / UI: box  gen 3 · working  ->  keep',
+    '  t2  example-project / UI: box  gen 2 · idle · frozen  ->  close',
+    '  t1  example-project / UI: box  gen 1 · done · frozen  ->  close',
+  ]);
+  const legacyHead = 'old→ / hold→ tabs, old by name only (no confirmed lineage record)';
+
+  assert.ok(lines.includes(legacyHead));
+  assert.ok(lines.includes('idle, your call (no activity in 2+ days)'));
+  assert.ok(lines.includes('  t12  atlas / DEMO: stale  idle · 5d  ->  herd close t12'));
+  assert.ok(lines.includes('  1 left out: no activity age on record'));
+  assert.match(lines.at(-1), /^tidy plan: 5 to close, 1 skipped \(4 chains, 1 legacy\)/);
+});
+
+test('ls marks and counts by lineage', () => {
+  const rows = rowsOf(APP, FEED, MAP);
+  const old = rows.filter((r) => r.superseded).map((r) => r.address);
+
+  assert.deepEqual(old, ['t1', 't2', 't4', 't6', 't8', 't11']);
+  assert.match(summaryOf(rows), /; 6 old tabs\.$/);
+  assert.match(lineOf(rows[0], NOW), / · old$/);
+});
+
+test('a bad --stale-days is a usage error', () => {
+  const { text, failed } = tidyReport(['--stale-days', 'x'], fake().io);
+
+  assert.equal(failed, true);
+  assert.match(text, /^usage: herd tidy/);
+});
+
+test('the lineage map loads from the guard CLI and is null when it fails', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'herd-guard-'));
+  const good = join(dir, 'good');
+  const bad = join(dir, 'bad');
+
+  writeFileSync(good, `#!/bin/sh\necho '${JSON.stringify({ t1: MAP.t1 })}'\n`);
+  writeFileSync(bad, '#!/bin/sh\necho broken >&2\nexit 2\n');
+  chmodSync(good, 0o755);
+  chmodSync(bad, 0o755);
+
+  assert.deepEqual(lineageMap([good]), { t1: MAP.t1 });
+  assert.equal(lineageMap([bad]), null);
+  assert.equal(lineageMap([join(dir, 'missing')]), null);
+});
+
+const entryOf = (report, address) => {
+  const entries = [...report.chains.flatMap((c) => c.predecessors), ...report.legacy];
+
+  return entries.find((e) => e.address === address);
+};
+
+test('a candidate with no status or one herd does not know is skipped', () => {
+  const none = tidyJson([], fake({ app: withStatus('t2', null) }).io);
+  const odd = tidyJson([], fake({ app: withStatus('t2', 'thinking') }).io);
+
+  assert.equal(entryOf(none, 't2').action, 'skip');
+  assert.match(entryOf(none, 't2').why, /^status unknown; can't tell what it's doing/);
+  assert.match(entryOf(odd, 't2').why, /^status thinking; can't tell/);
+});
+
+test('the session Bosun is on is skipped, by terminal, pane or session id', () => {
+  const byTerminal = tidyJson([], fake({ bosun: { ok: true, ids: ['t2'] } }).io);
+  const byPane = tidyJson([], fake({ bosun: { ok: true, ids: ['p-t6'] } }).io);
+  const bySession = tidyJson([], fake({ bosun: { ok: true, ids: ['p-x', 's1'] } }).io);
+
+  assert.equal(entryOf(byTerminal, 't2').why, 'Bosun is on it; move Bosun first');
+  assert.equal(entryOf(byPane, 't6').why, 'Bosun is on it; move Bosun first');
+  assert.equal(entryOf(bySession, 't1').why, 'Bosun is on it; move Bosun first');
+  assert.equal(entryOf(bySession, 't2').action, 'close');
+});
+
+test('a failed Bosun lookup stops every action and says so', () => {
+  const { io, calls } = fake({ bosun: { ok: false, why: 'timed out' } });
+  const { text, failed } = tidyReport(['--apply'], io);
+  const report = tidyJson([], fake({ bosun: { ok: false, why: 'timed out' } }).io);
+  const entries = [...report.chains.flatMap((c) => c.predecessors), ...report.legacy];
+
+  assert.deepEqual(calls, []);
+  assert.equal(failed, true);
+  assert.match(text, /^stopped: can't tell which session Bosun is on \(timed out\); nothing is/);
+  assert.ok(entries.every((e) => e.action === 'skip'));
+  assert.equal(report.counts.planned, 0);
+});
+
+test('the tab on screen is skipped, and an unreadable focus stops everything', () => {
+  const shown = tidyJson([], fake({ focus: { ok: true, tab: 'tb2' } }).io);
+  const { io, calls } = fake({ focus: { ok: false, why: 'no window' } });
+  const { text } = tidyReport(['--apply'], io);
+
+  assert.equal(entryOf(shown, 't2').why, 'on screen in Herdr.app now');
+  assert.equal(entryOf(shown, 't1').action, 'close');
+  assert.deepEqual(calls, []);
+  assert.match(text, /^stopped: can't tell which tab is on screen \(no window\)/);
+});
+
+test('a prompt in the last 15 minutes, or one that cannot be ruled out, skips', () => {
+  const prompts = {
+    t1: { at: NOW - 4 * 60000, known: true },
+    t2: { at: null, known: false, why: 'no transcript' },
+    t6: { at: NOW - 20 * 60000, known: true },
+  };
+  const report = tidyJson([], fake({ prompts }).io);
+
+  assert.equal(entryOf(report, 't1').why, 'user prompted it 4m ago');
+  assert.match(entryOf(report, 't2').why, /^can't tell whether the user used it lately \(no/);
+  assert.equal(entryOf(report, 't6').action, 'close');
+});
+
+test('a pinned candidate is skipped, a pinned idle one is not listed, an unknown pin skips', () => {
+  const pinned = { labels: { 'herdr.pinned': '1' }, foreground: { pid: 1 } };
+  const details = { t2: pinned, t12: pinned, t1: new Error('hc: no such terminal') };
+  const report = tidyJson(['--stale-days', '2'], fake({ details }).io);
+
+  assert.equal(entryOf(report, 't2').why, 'pinned in Herdr.app');
+  assert.equal(entryOf(report, 't1').why, "can't read whether it's pinned");
+  assert.deepEqual(report.idle, []);
+});
+
+// One more space: a Codex tab whose agent quit, an old one that did too, and a split tab.
+const withExtras = (...tabs) => ({
+  spaces: [...APP.spaces, { id: 'sp3', name: 'extra', tabs }],
+});
+
+test('agents that quit to a shell are listed for review and never acted on', () => {
+  const app = withExtras(
+    tab('tb20', 'ID: products (codex)', terminal('t20', null, 'codex', 'zsh')),
+    tab('tb21', 'old→t3 UI: box older', terminal('t21', 'idle', 'claude-code', 'zsh')),
+    tab('tb22', 'ID: pinned (codex)', terminal('t22', null, 'codex', 'zsh'))
+  );
+  const details = { t22: { labels: { 'herdr.pinned': 'true' }, foreground: { pid: 1 } } };
+  const { io, calls } = fake({ app, details });
+  const report = tidyJson(['--apply'], io);
+  const lines = tidyReport([], fake({ app, details }).io).text.split('\n');
+
+  assert.deepEqual(
+    report.exited.map((x) => [x.address, x.command]),
+    [
+      ['t20', 'herd close t20'],
+      ['t21', 'herd close t21'],
+    ]
+  );
+  assert.equal(entryOf(report, 't21'), undefined);
+  assert.equal(report.idleLeftOut, 1);
+  assert.ok(!calls.some(([, args]) => ['tb20', 'tb21', 'tb22'].includes(args.id)));
+  assert.ok(lines.includes('agent exited, your call (the agent quit; its tab is a bare shell)'));
+  assert.ok(lines.includes('  t20  extra / ID: products (codex)  codex  ->  herd close t20'));
+  assert.match(lines.at(-1), /; 1 idle and 2 exited for your call, 1 left out\./);
+});
+
+test('in a tab with two terminals only the candidate closes; the other pane survives', () => {
+  const app = withExtras(
+    tab('tb23', 'old→t3 split', terminal('t23', 'idle'), terminal('t24', 'idle', null))
+  );
+  const { io, calls } = fake({ app });
+
+  tidyReport(['--apply'], io);
+
+  assert.ok(calls.some(([command, args]) => command === 'pane.close' && args.pane === 'p-t23'));
+  assert.ok(!calls.some(([, args]) => args.id === 'tb23' || args.pane === 'p-t24'));
+});
+
+test('--away never hides a pane that is not going', () => {
+  const app = withExtras(
+    tab('tb23', 'old→t3 split', terminal('t23', 'idle'), terminal('t24', 'idle', null))
+  );
+  const { io, calls } = fake({ app });
+  const report = tidyJson(['--apply', '--away'], io);
+
+  assert.equal(entryOf(report, 't23').why, 'shares its tab with t24, which stays');
+  assert.ok(!calls.some(([, args]) => args.id === 'tb23'));
+});
+
+test('--away does not re-plan tabs already put away', () => {
+  const app = {
+    spaces: APP.spaces.map((space) => ({
+      ...space,
+      tabs: space.tabs.map((t) => (t.id === 'tb1' ? { ...t, settled: true } : t)),
+    })),
+  };
+  const { io, calls } = fake({ app });
+  const report = tidyJson(['--apply', '--away'], io);
+  const lines = tidyReport(['--away'], fake({ app }).io).text.split('\n');
+
+  assert.equal(entryOf(report, 't1').action, 'already away');
+  assert.equal(report.counts.alreadyAway, 1);
+  assert.ok(!calls.some(([, args]) => args.id === 'tb1'));
+  assert.ok(
+    lines.includes('  t1  example-project / UI: box  gen 1 · done · frozen  ->  already put away')
+  );
+  assert.match(lines.at(-1), /^tidy plan: 4 to put away, 1 skipped, 1 already away/);
+});
+
+test('--json entries carry no step index', () => {
+  const report = tidyJson(['--apply'], fake().io);
+  const entries = [...report.chains.flatMap((c) => c.predecessors), ...report.legacy];
+
+  assert.ok(entries.every((e) => !('step' in e)));
+  assert.equal('steps' in report, false);
+});
+
+test('hc ls marks what is in front of each terminal', () => {
+  const app = { spaces: [{ name: 'x', tabs: [tab('tb1', 'a', terminal('t1', null, 'codex'))] }] };
+  const [row] = rowsOf(withForeground(app, [{ address: 't1', agent: 'zsh' }]), null);
+
+  assert.equal(row.foreground, 'zsh');
+});
+
+// Real files for the readers: a scratch folder, executable fakes, a transcript.
+function scratch() {
+  const dir = mkdtempSync(join(tmpdir(), 'herd-tidy-'));
+  let made = 0;
+
+  // Numbered, so two fakes given the same name don't overwrite each other.
+  const script = (name, body) => {
+    made += 1;
+
+    const path = join(dir, `${name}-${made}`);
+
+    writeFileSync(path, `#!/bin/sh\n${body}\n`);
+    chmodSync(path, 0o755);
+
+    return path;
+  };
+
+  const file = (name, text) => {
+    const path = join(dir, name);
+
+    writeFileSync(path, text);
+
+    return path;
+  };
+
+  return { dir, script, file };
+}
+
+const jsonl = (...records) => `${records.map((r) => JSON.stringify(r)).join('\n')}\n`;
+
+// A holder's context-guard status: what it holds and what still runs.
+function guardWith(box, { items, inFlight = [], transcript }) {
+  const session = {
+    session_id: 's8',
+    sensor: transcript ? { transcript_path: transcript } : null,
+    holding: items ? { successor: 't9', items } : null,
+    in_flight: inFlight,
+  };
+
+  return box.script('guard', `cat <<'JSON'\n${JSON.stringify({ session })}\nJSON`);
+}
+
+const BASH_ITEM = { kind: 'bash', id: 'b1', run_id: null, name: 'lab server' };
+
+test('held work: a stale marker whose items ended and no children is nothing', () => {
+  const box = scratch();
+  const transcript = box.file(
+    's8.jsonl',
+    jsonl({ type: 'user', timestamp: '2026-01-01T00:00:00Z' })
+  );
+  const guard = guardWith(box, { items: [BASH_ITEM], transcript });
+  const tools = { guard: [guard], pgrep: box.script('pgrep', 'exit 1'), projects: box.dir };
+  const row = { address: 't8', session: 's8', path: transcript, program: 'claude' };
+
+  assert.equal(heldWorkOf(row, { foreground: { pid: 42 } }, tools), null);
+
+  // Through tidy too: the holder closes.
+  const { io } = fake();
+  const report = tidyJson([], { ...io, heldWork: (r, detail) => heldWorkOf(r, detail, tools) });
+
+  assert.equal(entryOf(report, 't8').action, 'close');
+});
+
+test('held work: an item still in flight, children, or anything unreadable holds', () => {
+  const box = scratch();
+  const transcript = box.file(
+    's8.jsonl',
+    jsonl({ type: 'user', timestamp: '2026-01-01T00:00:00Z' })
+  );
+  const row = { address: 't8', session: 's8', path: transcript, program: 'claude' };
+  const detail = { foreground: { pid: 42 } };
+  const none = box.script('pgrep-none', 'exit 1');
+  const tools = (guard, pgrep = none, projects = box.dir) => ({ guard: [guard], pgrep, projects });
+
+  const running = guardWith(box, { items: [BASH_ITEM], inFlight: [BASH_ITEM], transcript });
+  const unread = box.script('pgrep-bad', 'echo "pgrep: bad" >&2\nexit 3');
+  const kids = box.script('pgrep-kids', 'echo "4242 node"');
+  const ended = guardWith(box, { items: [BASH_ITEM], transcript });
+  const noRecord = guardWith(box, { items: null, transcript });
+  const unseen = guardWith(box, { items: [BASH_ITEM] });
+  const broken = box.script('guard-bad', 'echo nope >&2\nexit 2');
+
+  assert.equal(heldWorkOf(row, detail, tools(running)), 'held: bash lab server');
+  assert.equal(heldWorkOf(row, detail, tools(ended, unread)), "can't read its processes");
+  assert.equal(heldWorkOf(row, {}, tools(ended)), "can't read its processes");
+  assert.equal(heldWorkOf(row, detail, tools(ended, kids)), 'processes: node');
+  assert.equal(heldWorkOf(row, detail, tools(noRecord)), 'no holding record lists what it holds');
+  assert.match(heldWorkOf(row, detail, tools(unseen)), /can't find its transcript/);
+  assert.match(heldWorkOf(row, detail, tools(broken)), /^context-guard status unreadable \(nope\)/);
+});
+
+test('held work: a transcript context-guard finds under projects counts as seen', () => {
+  const box = scratch();
+  const project = join(box.dir, 'proj');
+
+  mkdirSync(project);
+  writeFileSync(join(project, 's8.jsonl'), '');
+
+  const guard = guardWith(box, { items: [BASH_ITEM] });
+  const tools = { guard: [guard], pgrep: box.script('pgrep', 'exit 1'), projects: box.dir };
+  const row = { address: 't8', session: 's8', path: null, program: 'claude' };
+
+  assert.equal(heldWorkOf(row, { foreground: { pid: 42 } }, tools), null);
+});
+
+test('the last prompt is read from the transcript and fails closed', () => {
+  const box = scratch();
+  const at = (minutes) => new Date(NOW - minutes * 60000).toISOString();
+  const human = (minutes, text = 'go on') => ({
+    type: 'user',
+    timestamp: at(minutes),
+    message: { role: 'user', content: text },
+  });
+  const notice = (minutes) => human(minutes, '<task-notification>done</task-notification>');
+  const said = (minutes) => ({ type: 'assistant', timestamp: at(minutes), message: {} });
+
+  const recent = box.file('recent.jsonl', jsonl(human(60), human(4), said(1)));
+  const quiet = box.file('quiet.jsonl', jsonl(human(60), notice(2), said(1)));
+  const never = box.file('never.jsonl', jsonl(said(2)));
+
+  assert.deepEqual(lastPromptOf(recent, NOW - 15 * 60000), { at: NOW - 4 * 60000, known: true });
+  assert.deepEqual(lastPromptOf(quiet, NOW - 15 * 60000), { at: NOW - 60 * 60000, known: true });
+  assert.deepEqual(lastPromptOf(never, NOW - 15 * 60000), { at: null, known: true });
+  assert.equal(lastPromptOf(null, NOW).known, false);
+  assert.equal(lastPromptOf(join(box.dir, 'missing.jsonl'), NOW).known, false);
+});
+
+test('the Bosun lookup fails closed on errors and anything but on or off', () => {
+  const box = scratch();
+  const panel = (state) => box.script(`bosun-${state.phase}`, `echo '${JSON.stringify(state)}'`);
+
+  const on = panel({ phase: 'on', session: { pane_id: 't5', session_id: 's5' } });
+  const off = panel({ phase: 'off', session: null });
+  const starting = panel({ phase: 'starting', session: null });
+  const nameless = panel({ phase: 'on', session: null });
+  const failing = box.script('bosun-fail', 'echo boom >&2\nexit 1');
+  const garbage = box.script('bosun-garbage', 'echo not json');
+
+  assert.deepEqual(bosunLookup(on), { ok: true, ids: ['t5', 's5'], paneBackend: 'herdr' });
+  assert.deepEqual(bosunLookup(off), { ok: true, ids: [], paneBackend: null });
+  assert.deepEqual(bosunLookup(join(box.dir, 'missing')), { ok: true, ids: [], paneBackend: null });
+  assert.deepEqual(bosunLookup(starting), { ok: false, why: 'Bosun is starting' });
+  assert.equal(bosunLookup(nameless).ok, false);
+  assert.deepEqual(bosunLookup(failing), { ok: false, why: 'boom' });
+  assert.equal(bosunLookup(garbage).ok, false);
+});
+
+// B1: a record the map holds for a terminal that doesn't match its live session.
+test('a legacy-named tab whose terminal has a non-matching record is skipped, not closed', () => {
+  const app = withExtras(
+    tab('tb30', 'old→t9 reused', terminal('t30', 'idle')),
+    tab('tb31', 'old→t9 unknown', terminal('t31', 'idle'))
+  );
+  const feed = { sessions: [...FEED.sessions, session('t30', 's30')] };
+  const lineage = { ...MAP, t30: record('s-old', 'L-x', 1), t31: record('s-old2', 'L-y', 1) };
+  const { io, calls } = fake({ app, feed, lineage });
+  const report = tidyJson(['--apply'], io);
+
+  assert.equal(entryOf(report, 't30').action, 'skip');
+  assert.match(entryOf(report, 't30').why, /names session s-old, not the live s30/);
+  assert.match(entryOf(report, 't31').why, /live session can't be read/);
+  assert.ok(!calls.some(([, args]) => ['tb30', 'tb31'].includes(args.id)));
+});
+
+test('--apply without the lineage map stops; plan mode warns', () => {
+  const { io, calls } = fake({ lineage: null });
+  const applied = tidyReport(['--apply'], io);
+  const planned = tidyReport([], fake({ lineage: null }).io);
+
+  assert.deepEqual(calls, []);
+  assert.equal(applied.failed, true);
+  assert.match(applied.text, /^stopped: context-guard's lineage map is unreadable, and old tabs/);
+  assert.equal(planned.failed, false);
+  assert.match(planned.text, /^warning: context-guard's lineage map is unreadable/m);
+});
+
+// B2: only a confirmed agent in front makes a candidate.
+test('a candidate whose foreground is not its agent, or unknown, is skipped', () => {
+  const app = withExtras(
+    tab('tb32', 'old→t9 nvim', terminal('t32', 'done', 'claude-code', 'nvim')),
+    tab('tb33', 'old→t9 nothing', terminal('t33', 'done', 'claude-code', null)),
+    tab('tb34', 'old→t9 shell', terminal('t34', 'done', 'claude-code', 'zsh'))
+  );
+  const { io, calls } = fake({ app });
+  const report = tidyJson(['--apply'], io);
+
+  assert.equal(entryOf(report, 't32').why, 'hc sees nvim in front, not claude-code');
+  assert.equal(entryOf(report, 't33').why, 'hc sees nothing it can name in front, not claude-code');
+  assert.equal(entryOf(report, 't34'), undefined);
+  assert.ok(report.exited.some((x) => x.address === 't34'));
+  assert.ok(!calls.some(([, args]) => ['tb32', 'tb33', 'tb34'].includes(args.id)));
+});
+
+// S1: the window is read again right before each step.
+test('a step whose candidate changed since the plan is not carried out', () => {
+  const recent = { t2: { at: NOW - 60000, known: true } };
+  const cases = [
+    [{ app: withStatus('t1', 'working') }, 'tb1', /t1 now working$/],
+    [{ prompts: recent }, 'tb2', /t2 user prompted it 1m ago$/],
+    [{ focus: { ok: true, tab: 'tb6' } }, 'tb6', /t6 on screen in Herdr.app now$/],
+    [{ focus: { ok: false, why: 'gone' } }, 'tb1', /t1 can't tell which tab is on screen/],
+    [{ app: withoutTabs('tb11') }, 'tb11', /t11 gone from the window$/],
+    [{ window: new Error('herdr-app down') }, 'tb1', /can't read the window again/],
+  ];
+
+  for (const [later, id, why] of cases) {
+    const { io, calls } = fake({ later });
+    const { text, failed } = tidyReport(['--apply'], io);
+    const address = id.replace('tb', 't');
+    const line = text.split('\n').find((l) => l.startsWith(`  ${address}  `));
+
+    assert.ok(!calls.some(([, args]) => args.id === id), id);
+    assert.match(line, /->  not done, changed since the plan: /);
+    assert.match(line, why);
+    assert.equal(failed, true);
+  }
+});
+
+test('a step whose tab gained a pane since the plan is not carried out', () => {
+  const split = tab('tb1', 'UI: box', terminal('t1', 'done'), terminal('t50', null));
+  const grown = {
+    spaces: APP.spaces.map((space) => ({
+      ...space,
+      tabs: space.tabs.map((t) => (t.id === 'tb1' ? split : t)),
+    })),
+  };
+
+  const { io, calls } = fake({ later: { app: grown } });
+  const report = tidyJson(['--apply'], io);
+
+  assert.ok(!calls.some(([, args]) => args.id === 'tb1'));
+  assert.match(entryOf(report, 't1').outcome, /t1 its tab's panes changed$/);
+  assert.equal(report.counts.changed, 1);
+});
+
+// S2: --apply with addresses acts on those and nothing else.
+test('--apply with addresses acts only on named candidates that still pass', () => {
+  const { io, calls } = fake();
+  const { text, failed } = tidyReport(['--apply', '--stale-days', '2', 't1', 't4', 't12'], io);
+  const report = tidyJson(['--stale-days', '2', 't1', 't4', 't12'], fake().io);
+
+  assert.deepEqual(calls, [['tab.close', { id: 'tb1', confirmed: true }]]);
+  assert.equal(entryOf(report, 't2').action, 'not named');
+  assert.deepEqual(report.notActed, [
+    { address: 't4', why: 'working; confirm the target, then close with --working' },
+    { address: 't12', why: 'not an old session tidy would act on' },
+  ]);
+  assert.match(text, /^named but not acted on$/m);
+  assert.match(text, /^ {2}t12: not an old session tidy would act on$/m);
+  assert.equal(failed, true);
+});
+
+test('the plan line names the exact addresses to apply', () => {
+  const lines = tidyReport([], fake().io).text.split('\n');
+
+  assert.match(lines.at(-1), / Run herd tidy --apply t1 t2 t6 t8 t11 to carry it out\.$/);
+});
+
+// S3: an `hc attach` view pane is still a pane a tab close would take.
+test('a tab with a view pane closes only the candidate pane, and is never put away', () => {
+  const app = withExtras(
+    tab('tb40', 'old→t3 viewed', terminal('t40', 'idle'), terminal('tv', 'idle'))
+  );
+  const hc = [{ address: 'tv', agent: 'hc' }];
+  const viewed = dropViews(app, hc);
+  const closing = fake({ app: viewed });
+  const away = fake({ app: viewed });
+
+  tidyReport(['--apply'], closing.io);
+
+  const report = tidyJson(['--apply', '--away'], away.io);
+
+  assert.ok(closing.calls.some(([c, args]) => c === 'pane.close' && args.pane === 'p-t40'));
+  assert.ok(!closing.calls.some(([, args]) => args.id === 'tb40'));
+  assert.equal(entryOf(report, 't40').why, 'shares its tab with tv, which stays');
+  assert.ok(!away.calls.some(([, args]) => args.id === 'tb40'));
+});
+
+// S4: what counts as knowing the last prompt.
+test('a transcript with no timestamps is unknown; a typed "<" prompt counts', () => {
+  const box = scratch();
+  const at = (minutes) => new Date(NOW - minutes * 60000).toISOString();
+  const user = (minutes, content) => ({
+    type: 'user',
+    timestamp: at(minutes),
+    message: { content },
+  });
+
+  const bare = box.file('bare.jsonl', jsonl({ type: 'summary', summary: 'x' }));
+  const typed = box.file('typed.jsonl', jsonl(user(60, 'hi'), user(3, '<div> why is this red')));
+  const injected = box.file(
+    'injected.jsonl',
+    jsonl(user(60, 'hi'), user(3, '<task-notification>x</task-notification>'))
+  );
+
+  assert.deepEqual(lastPromptOf(bare, NOW - 15 * 60000), {
+    at: null,
+    known: false,
+    why: 'no timestamped lines in its transcript',
+  });
+  assert.equal(lastPromptOf(typed, NOW - 15 * 60000).at, NOW - 3 * 60000);
+  assert.equal(lastPromptOf(injected, NOW - 15 * 60000).at, NOW - 60 * 60000);
+});
+
+// S5: the own-tab check needs to know which terminal is this one.
+test('--apply stops when the caller terminal is unknown; plan mode does not', () => {
+  const { io, calls } = fake({ self: null });
+  const applied = tidyReport(['--apply'], io);
+  const planned = tidyReport([], fake({ self: null }).io);
+
+  assert.deepEqual(calls, []);
+  assert.match(
+    applied.text,
+    /^stopped: can't tell which terminal this is \(HC_TERMINAL_ID unset\)/m
+  );
+  assert.equal(planned.failed, false);
+});

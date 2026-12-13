@@ -1,0 +1,15 @@
+status: 0
+--- stdout
+would restore 1 of 1 sessions from ~/.local/state/herd/snapshots/<TS>.json (taken <TS>)
+# atlas / build
+herdr-app do tab.new '{"name":"build","folder":"/fixture/atlas","argv":["claude","--model","opus","--resume","aaaaaaaa-1111-4222-8333-444444444444"],"focus":false,"space":"sp1"}'
+
+run them: herd restore --apply --force
+--- calls
+["hc","ls","--json"]
+["herdr-app","ls"]
+["hc","ls","--all","--json"]
+["hc","get","t1","--json"]
+["hc","get","t2","--json"]
+["hc","get","t3","--json"]
+["context-guard","terminals","--json"]

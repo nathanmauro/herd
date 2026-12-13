@@ -1,0 +1,13 @@
+status: 0
+--- stdout
+2 sessions: 1 working, 1 idle.
+t1  atlas / build  working · <AGE>
+t2  atlas / review  idle
+--- calls
+["hc","ls","--json"]
+["herdr-app","ls"]
+["hc","ls","--all","--json"]
+["hc","get","t1","--json"]
+["hc","get","t2","--json"]
+["hc","get","t3","--json"]
+["context-guard","terminals","--json"]

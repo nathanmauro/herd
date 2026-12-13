@@ -1,0 +1,12 @@
+status: 0
+--- stdout
+would restore 0 of 1 sessions from ~/.local/state/herd/snapshots/<TS>.json (taken <TS>)
+skip atlas / build: already live in the window
+--- calls
+["hc","ls","--json"]
+["herdr-app","ls"]
+["hc","ls","--all","--json"]
+["hc","get","t1","--json"]
+["hc","get","t2","--json"]
+["hc","get","t3","--json"]
+["context-guard","terminals","--json"]

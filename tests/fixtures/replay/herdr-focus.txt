@@ -1,0 +1,5 @@
+status: 0
+--- stdout
+showing t1
+--- calls
+["herdr-app","do","agent.focus","{\"terminal\":\"t1\"}"]

@@ -1,0 +1,17 @@
+node_modules/
+.DS_Store
+.env
+.env.*
+*.log
+*.tgz
+__pycache__/
+*.pyc
+.tmp/
+coverage/
+*.jsonl
+*.pem
+*.key
+.npmrc
+.cache/
+.local/
+.config/

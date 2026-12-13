@@ -1,0 +1,22 @@
+status: 0
+--- stdout
+1 sessions in 1 spaces, <TS>
+saved: ~/.local/state/herd/snapshots/<TS>.json
+
+atlas  (/fixture/atlas)
+  build · claude aaaaaaaa · working
+    cd /fixture/atlas && claude --model opus --resume aaaaaaaa-1111-4222-8333-444444444444
+
+left out (1):
+  t2 atlas / review: agent exited to a shell
+
+after a restart: herd restore (dry run), then herd restore --apply
+--- calls
+["hc","ls","--json"]
+["herdr-app","ls"]
+["hc","ls","--all","--json"]
+["hc","get","t1","--json"]
+["hc","get","t2","--json"]
+["hc","get","t3","--json"]
+["context-guard","terminals","--json"]
+["hc","get","t1","--json"]

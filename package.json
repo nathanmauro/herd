@@ -1,0 +1,46 @@
+{
+  "name": "@nathanmauro/herd",
+  "version": "0.1.0",
+  "description": "One terminal view for coding agents in Rex, Herdr and T3 Code.",
+  "license": "MIT",
+  "author": "Nathan Mauro",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nathanmauro/herd.git"
+  },
+  "homepage": "https://github.com/nathanmauro/herd#readme",
+  "bugs": {
+    "url": "https://github.com/nathanmauro/herd/issues"
+  },
+  "keywords": [
+    "rex",
+    "herdr",
+    "t3-code",
+    "coding-agents",
+    "cli",
+    "claude-code",
+    "codex"
+  ],
+  "bin": {
+    "herd": "src/herd.mjs"
+  },
+  "files": [
+    "CONTRIBUTING.md",
+    "docs/cli.md",
+    "docs/herd.svg",
+    "src/help.txt",
+    "src/*.mjs",
+    "src/backends/*.mjs",
+    "src/backends/procargs.py",
+    "src/transcripts/*.mjs"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test --test-concurrency=4 tests/*.test.mjs",
+    "demo": "node src/herd.mjs demo",
+    "test:package": "node tests/package.mjs"
+  }
+}

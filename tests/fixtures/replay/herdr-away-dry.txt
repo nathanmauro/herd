@@ -1,0 +1,6 @@
+status: 0
+--- stdout
+would put away: t3 atlas / shell
+--- calls
+["hc","ls","--json"]
+["herdr-app","ls"]

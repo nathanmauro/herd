@@ -1,0 +1,7 @@
+status: 0
+--- stdout
+would close: t3 atlas / shell
+--- calls
+["bosun","attach","panel","--json"]
+["hc","ls","--json"]
+["herdr-app","ls"]

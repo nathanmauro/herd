@@ -1,0 +1,499 @@
+import { existsSync, readdirSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { flags, stripHcPrefix } from './backend.mjs';
+import { focusedTab, herdrDo, json, run, terminalDetail } from './backends/herdr.mjs';
+import { deepOf, deepSummary } from './deep.mjs';
+import {
+  RECENT_PROMPT_MS,
+  awayPlan,
+  closePlan,
+  isAgent,
+  isExited,
+  openHeldItems,
+  recheckRefusal,
+  rowsOf,
+  tidyCounts,
+  tidyLines,
+  tidyPlan,
+  withOutcomes,
+} from './fleet.mjs';
+import { GUARD_CLIS, bosunLookup, guardCli, lineageMap } from './guard.mjs';
+import { feed, herdrWindow, liveRows } from './rows.mjs';
+import { classify } from './transcripts/search-shape.mjs';
+import { readTail } from './transcripts/transcript.mjs';
+
+// Runs a close or put-away plan, or with --dry says what it would do: the read-back.
+function carry(plan, [verb, done], dry) {
+  const out = [];
+
+  for (const s of plan.steps) {
+    if (!dry) {
+      herdrDo(s.command, s.args);
+    }
+
+    out.push(`${dry ? `would ${verb}` : done}: ${s.label}`);
+  }
+
+  out.push(...plan.refused.map((r) => `refused ${r.address}: ${r.why}`));
+
+  return out.join('\n') || 'nothing to do';
+}
+
+export function close(argv) {
+  const f = flags(argv);
+
+  if (!f.rest.length) {
+    return 'usage: herd close <t…> [--working] [--dry]';
+  }
+
+  const bosun = bosunLookup();
+
+  if (!bosun.ok) {
+    process.exitCode = 1;
+
+    return `refused: cannot locate Bosun (${bosun.why})`;
+  }
+
+  const rows = rowsOf(herdrWindow(), null);
+  const bosunInHerdr = bosun.ids.length && (!bosun.paneBackend || bosun.paneBackend === 'herdr');
+
+  if (
+    bosunInHerdr &&
+    !rows.some((row) => bosun.ids.includes(row.address) || bosun.ids.includes(row.pane))
+  ) {
+    process.exitCode = 1;
+
+    return "refused: cannot locate Bosun's active pane in this window";
+  }
+
+  const plan = closePlan(rows, f.rest.map(stripHcPrefix), {
+    working: f.has('--working'),
+    self: process.env.HC_TERMINAL_ID ? stripHcPrefix(process.env.HC_TERMINAL_ID) : null,
+    bosun: bosun.ids,
+    countViews: true,
+  });
+
+  return carry(plan, ['close', 'closed'], f.has('--dry'));
+}
+
+export function away(argv) {
+  const f = flags(argv);
+
+  if (!f.rest.length) {
+    return 'usage: herd away <t…> [--dry]';
+  }
+
+  const plan = awayPlan(rowsOf(herdrWindow(), null), f.rest.map(stripHcPrefix));
+
+  return carry(plan, ['put away', 'put away'], f.has('--dry'));
+}
+
+// Where held work is checked: context-guard's CLI, pgrep, and the projects folder context-guard
+// reads transcripts from. Tests point these at fakes.
+const HELD_TOOLS = {
+  guard: GUARD_CLIS,
+  pgrep: 'pgrep',
+  projects: join(process.env.CLAUDE_HOME ?? join(homedir(), '.claude'), 'projects'),
+};
+
+/**
+ * Why a holder can't be closed yet, or null once nothing it holds is left: each item its
+ * `.holding` record lists is over by context-guard's own reading (the one `await` uses), its
+ * foreground process has no children, and its transcript shows no live workflow or background
+ * agent. Anything that can't be read counts as still held.
+ */
+export function heldWorkOf(row, detail, tools = HELD_TOOLS) {
+  const held = heldItemsOf(row, tools);
+  const pid = detail?.foreground?.pid;
+  const children = pid ? childrenOf(pid, tools.pgrep) : null;
+  const processes = children ? null : "can't read its processes";
+  const named = children?.length ? `processes: ${children.join(', ')}` : null;
+  const live =
+    row.path && row.program === 'claude' ? deepSummary(deepOf(row.path), Date.now()) : [];
+  const parts = [held, processes, named, ...live].filter(Boolean);
+
+  return parts.length ? parts.join('; ') : null;
+}
+
+// The held items context-guard still counts in flight, or why that can't be told; null when
+// every one has ended.
+function heldItemsOf(row, tools) {
+  if (!row.session) {
+    return 'no session id to ask context-guard about';
+  }
+
+  let session;
+
+  try {
+    session = guardStatus(row.session, tools.guard);
+  } catch (e) {
+    return `context-guard status unreadable (${e.stderr?.toString().trim() || e.message})`;
+  }
+
+  return openHeldItems(session, guardSeesTranscript(session, tools.projects));
+}
+
+function guardStatus(sid, clis) {
+  const report = json(guardCli(clis), ['status', '--session', sid, '--json'], 20000);
+
+  return report?.session ?? null;
+}
+
+// context-guard finds no in-flight work in a transcript it can't find, so an empty list only
+// counts when it reads the same file: the sensor's path, else <projects>/*/<sid>.jsonl.
+function guardSeesTranscript(session, projects) {
+  const recorded = session?.sensor?.transcript_path;
+
+  if (recorded && existsSync(recorded)) {
+    return true;
+  }
+
+  try {
+    return readdirSync(projects).some((d) =>
+      existsSync(join(projects, d, `${session.session_id}.jsonl`))
+    );
+  } catch {
+    return false;
+  }
+}
+
+// Names of a process's children; [] when it has none, null when they can't be read.
+function childrenOf(pid, pgrep = 'pgrep') {
+  try {
+    const out = run(pgrep, ['-l', '-P', String(pid)], 5000);
+
+    return out
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => line.trim().split(/\s+/)[1] ?? '?');
+  } catch (e) {
+    // pgrep exits 1 when nothing matched.
+    return e.status === 1 ? [] : null;
+  }
+}
+
+// Enough of a transcript's end to find the last user prompt; read a bounded window.
+const PROMPT_BYTES = 8 * 1024 * 1024;
+
+/**
+ * When the user last prompted the session at `path`: `{ at, known }`, `at` null when the tail
+ * holds no prompt. `known` is false, with `why`, when that can't be proven: no transcript, or a
+ * tail with no prompt that is all newer than `since`.
+ */
+export function lastPromptOf(path, since) {
+  if (!path) {
+    return { at: null, known: false, why: 'no transcript' };
+  }
+
+  let size;
+  let text;
+
+  try {
+    size = statSync(path).size;
+    text = readTail(path, Math.max(0, size - PROMPT_BYTES), size).text;
+  } catch (e) {
+    return { at: null, known: false, why: `transcript unreadable: ${e.message}` };
+  }
+
+  const whole = size <= PROMPT_BYTES;
+  const stamped = text.split('\n').map(promptStamp).filter(Boolean);
+  const prompts = stamped.filter((s) => s.prompt).map((s) => s.at);
+
+  // Nothing with a time on it proves nothing, not even an empty session.
+  if (!stamped.length) {
+    return { at: null, known: false, why: 'no timestamped lines in its transcript' };
+  }
+
+  if (prompts.length) {
+    return { at: Math.max(...prompts), known: true };
+  }
+
+  const oldest = Math.min(...stamped.map((s) => s.at));
+
+  if (whole || oldest <= since) {
+    return { at: null, known: true };
+  }
+
+  return { at: null, known: false, why: 'transcript tail too busy to prove quiet' };
+}
+
+// A transcript line's time and whether it is a prompt a person typed; null without a time.
+function promptStamp(line) {
+  let record;
+
+  try {
+    record = JSON.parse(line);
+  } catch {
+    return null;
+  }
+
+  const at = Date.parse(record?.timestamp ?? record?.created_at ?? '');
+
+  if (!Number.isFinite(at)) {
+    return null;
+  }
+
+  return { at, prompt: isPrompt(record, line) };
+}
+
+// What Claude Code injects as a user turn, on builds that don't stamp `origin`. Anything else
+// starting with "<" may be typed (a paste, a slash command) and counts as a prompt.
+const INJECTED = /^<(task-notification|system-reminder|local-command-(stdout|stderr|caveat))>/;
+
+// Claude: a typed user turn (orchestrator-daily's test, minus its blanket "<" exclusion); Codex
+// and Antigravity: what search counts as the human's. Counting too much only makes tidy skip.
+function isPrompt(record, line) {
+  if (record.type !== 'user') {
+    return record.type !== 'assistant' && classify(line).role === 'human';
+  }
+
+  if (record.isMeta) {
+    return false;
+  }
+
+  const text = promptText(record);
+
+  if (text === null) {
+    return false;
+  }
+
+  const kind = record.origin?.kind;
+
+  return kind ? kind === 'human' : !INJECTED.test(text.trimStart());
+}
+
+function promptText(record) {
+  const content = record.message?.content;
+
+  if (typeof content === 'string') {
+    return content;
+  }
+
+  if (!Array.isArray(content) || content.some((p) => p?.type === 'tool_result')) {
+    return null;
+  }
+
+  return content
+    .filter((p) => p?.type === 'text')
+    .map((p) => p.text ?? '')
+    .join(' ');
+}
+
+// What tidy reads and does; tests swap in fakes so nothing touches the real window.
+const TIDY_IO = {
+  window: herdrWindow,
+  sessions: feed,
+  lineage: () => lineageMap(),
+  rows: liveRows,
+  detail: terminalDetail,
+  heldWork: (row, detail) => heldWorkOf(row, detail),
+  lastPrompt: (row, since) => lastPromptOf(row.path, since),
+  focus: focusedTab,
+  bosun: () => bosunLookup(),
+  act: herdrDo,
+  self: () => process.env.HC_TERMINAL_ID ?? null,
+  now: () => Date.now(),
+};
+
+// "--stale-days 5" -> 5; the fallback when absent; NaN when present but not a positive number.
+function numberOption(argv, name, fallback) {
+  const at = argv.indexOf(name);
+
+  if (at < 0) {
+    return fallback;
+  }
+
+  const n = Number(argv[at + 1]);
+
+  return Number.isFinite(n) && n > 0 ? n : NaN;
+}
+
+// Checks that cover the whole run; if one fails nothing is closed or put away. Without the
+// lineage map or the caller's own terminal, plan mode still shows the view; --apply stops.
+function stopsOf({ bosun, focus, lineage, self, apply }) {
+  const stops = [];
+
+  if (apply && lineage === null) {
+    stops.push("context-guard's lineage map is unreadable, and old tabs aren't closed by name");
+  }
+
+  if (apply && !self) {
+    stops.push("can't tell which terminal this is (HC_TERMINAL_ID unset)");
+  }
+
+  if (!bosun.ok) {
+    stops.push(`can't tell which session Bosun is on (${bosun.why})`);
+  }
+
+  if (!focus.ok) {
+    stops.push(`can't tell which tab is on screen (${focus.why})`);
+  }
+
+  return stops;
+}
+
+// What tidy needs to know about one row before planning. Only old sessions get the costly reads.
+function withFacts(row, io, { focus, since }) {
+  if (!isAgent(row)) {
+    return row;
+  }
+
+  let detail = null;
+
+  try {
+    detail = io.detail(row.address);
+  } catch {
+    // Left null: pinned reads as unknown and a candidate is skipped.
+  }
+
+  const labels = detail?.labels;
+  const pinned = labels && typeof labels === 'object' ? Boolean(labels['herdr.pinned']) : null;
+  const facts = { ...row, pinned, focused: focus.ok && row.tabId === focus.tab };
+
+  if (!row.superseded || isExited(row)) {
+    return facts;
+  }
+
+  facts.prompt = io.lastPrompt(row, since);
+
+  if (row.holding) {
+    facts.heldWork = detail ? io.heldWork(row, detail) : "can't read its terminal";
+  }
+
+  return facts;
+}
+
+/**
+ * `herd tidy`: the plan as text (or `--json`), and whether a check stopped it or an applied step
+ * failed. Every old session is looked at (pin, focus, recent prompt, held work) before planning.
+ */
+export function tidyReport(argv, io = TIDY_IO) {
+  const f = flags(argv);
+  const staleDays = numberOption(argv, '--stale-days', 3);
+
+  if (Number.isNaN(staleDays)) {
+    return { text: 'usage: herd tidy [--apply] [--away] [--stale-days N] [--json]', failed: true };
+  }
+
+  const away = f.has('--away');
+  const apply = f.has('--apply');
+  const named = namedAddresses(argv);
+  const lineage = io.lineage();
+  const now = io.now();
+  const self = io.self();
+  const bosun = io.bosun();
+  const focus = io.focus();
+  const stop = stopsOf({ bosun, focus, lineage, self, apply });
+  const rows = io.rows(io.window(), io.sessions(), lineage);
+  const backend =
+    io.backend ??
+    (rows.length && rows.every((r) => String(r.address ?? '').startsWith('rex:'))
+      ? 'rex'
+      : 'herdr');
+  const only = named.length ? (backend === 'herdr' ? named.map(stripHcPrefix) : named) : null;
+  const checked = rows.map((r) => withFacts(r, io, { focus, since: now - RECENT_PROMPT_MS }));
+
+  let report = tidyPlan(checked, {
+    lineage,
+    away,
+    self,
+    bosun: bosun.ids ?? null,
+    stop,
+    staleDays,
+    now,
+    only,
+    backend,
+  });
+
+  if (lineage === null && !apply) {
+    report.warnings = [
+      "context-guard's lineage map is unreadable: old tabs by name only, and --apply will refuse",
+    ];
+  }
+
+  if (apply) {
+    report = withOutcomes(report, applySteps(report.steps, checked, io, lineage));
+  }
+
+  const counts = tidyCounts(report);
+  const missed = counts.failed + counts.changed + report.notActed.length;
+  const failed = missed > 0 || stop.length > 0;
+
+  if (f.has('--json')) {
+    const { steps, ...shown } = report;
+    const out = { applied: apply, lineageRead: lineage !== null, ...shown, counts };
+
+    return { text: JSON.stringify(out, null, 2), failed };
+  }
+
+  return { text: tidyLines(report, { applied: apply, now, backend }).join('\n'), failed };
+}
+
+// Addresses after `herd tidy`, without flags or the --stale-days value.
+function namedAddresses(argv) {
+  const value = argv.indexOf('--stale-days') + 1;
+
+  return argv.filter((a, i) => !a.startsWith('--') && !(value > 0 && i === value));
+}
+
+/**
+ * Carries out tidy's steps in order, each only after reading the window again: a candidate whose
+ * tab, panes, status, foreground, focus or last prompt changed since the plan is left, with why.
+ * A failed step is recorded and the rest still run.
+ */
+function applySteps(steps, planned, io, lineage) {
+  return steps.map((s) => {
+    const changed = recheck(s, planned, io, lineage);
+
+    if (changed) {
+      return { error: null, changed };
+    }
+
+    try {
+      io.act(s.command, s.args);
+
+      return { error: null };
+    } catch (e) {
+      return { error: e.stderr?.toString().trim() || e.message };
+    }
+  });
+}
+
+function recheck(step, planned, io, lineage) {
+  let rows;
+  let focus;
+
+  try {
+    rows = io.rows(io.window(), io.sessions(), lineage);
+    focus = io.focus();
+  } catch (e) {
+    return `can't read the window again (${e.stderr?.toString().trim() || e.message})`;
+  }
+
+  const now = io.now();
+
+  for (const address of step.addresses) {
+    const before = planned.find((r) => r.address === address);
+    const after = rows.find((r) => r.address === address);
+    const prompt = after ? io.lastPrompt(after, now - RECENT_PROMPT_MS) : null;
+    const context = { rowsBefore: planned, rowsAfter: rows, focus, prompt, now };
+    const why = recheckRefusal(before, after, context);
+
+    if (why) {
+      return `${address} ${why}`;
+    }
+  }
+
+  return null;
+}
+
+export function tidy(argv) {
+  const { text, failed } = tidyReport(argv);
+
+  if (failed) {
+    process.exitCode = 1;
+  }
+
+  return text;
+}
