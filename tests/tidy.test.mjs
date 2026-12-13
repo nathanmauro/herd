@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { dropViews, lineOf, rowsOf, summaryOf, withForeground } from '../src/fleet.mjs';
@@ -420,8 +420,11 @@ test('a bad --stale-days is a usage error', () => {
   assert.match(text, /^usage: herd tidy/);
 });
 
-test('the lineage map loads from the guard CLI and is null when it fails', () => {
+test('the lineage map loads from the guard CLI and is null when it fails', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'herd-guard-'));
+
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
   const good = join(dir, 'good');
   const bad = join(dir, 'bad');
 
@@ -598,8 +601,11 @@ test('hc ls marks what is in front of each terminal', () => {
 });
 
 // Real files for the readers: a scratch folder, executable fakes, a transcript.
-function scratch() {
+function scratch(t) {
   const dir = mkdtempSync(join(tmpdir(), 'herd-tidy-'));
+
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
   let made = 0;
 
   // Numbered, so two fakes given the same name don't overwrite each other.
@@ -641,8 +647,8 @@ function guardWith(box, { items, inFlight = [], transcript }) {
 
 const BASH_ITEM = { kind: 'bash', id: 'b1', run_id: null, name: 'lab server' };
 
-test('held work: a stale marker whose items ended and no children is nothing', () => {
-  const box = scratch();
+test('held work: a stale marker whose items ended and no children is nothing', (t) => {
+  const box = scratch(t);
   const transcript = box.file(
     's8.jsonl',
     jsonl({ type: 'user', timestamp: '2026-01-01T00:00:00Z' })
@@ -660,8 +666,8 @@ test('held work: a stale marker whose items ended and no children is nothing', (
   assert.equal(entryOf(report, 't8').action, 'close');
 });
 
-test('held work: an item still in flight, children, or anything unreadable holds', () => {
-  const box = scratch();
+test('held work: an item still in flight, children, or anything unreadable holds', (t) => {
+  const box = scratch(t);
   const transcript = box.file(
     's8.jsonl',
     jsonl({ type: 'user', timestamp: '2026-01-01T00:00:00Z' })
@@ -688,8 +694,8 @@ test('held work: an item still in flight, children, or anything unreadable holds
   assert.match(heldWorkOf(row, detail, tools(broken)), /^context-guard status unreadable \(nope\)/);
 });
 
-test('held work: a transcript context-guard finds under projects counts as seen', () => {
-  const box = scratch();
+test('held work: a transcript context-guard finds under projects counts as seen', (t) => {
+  const box = scratch(t);
   const project = join(box.dir, 'proj');
 
   mkdirSync(project);
@@ -702,8 +708,8 @@ test('held work: a transcript context-guard finds under projects counts as seen'
   assert.equal(heldWorkOf(row, { foreground: { pid: 42 } }, tools), null);
 });
 
-test('the last prompt is read from the transcript and fails closed', () => {
-  const box = scratch();
+test('the last prompt is read from the transcript and fails closed', (t) => {
+  const box = scratch(t);
   const at = (minutes) => new Date(NOW - minutes * 60000).toISOString();
   const human = (minutes, text = 'go on') => ({
     type: 'user',
@@ -724,8 +730,8 @@ test('the last prompt is read from the transcript and fails closed', () => {
   assert.equal(lastPromptOf(join(box.dir, 'missing.jsonl'), NOW).known, false);
 });
 
-test('the Bosun lookup fails closed on errors and anything but on or off', () => {
-  const box = scratch();
+test('the Bosun lookup fails closed on errors and anything but on or off', (t) => {
+  const box = scratch(t);
   const panel = (state) => box.script(`bosun-${state.phase}`, `echo '${JSON.stringify(state)}'`);
 
   const on = panel({ phase: 'on', session: { pane_id: 't5', session_id: 's5' } });
@@ -876,8 +882,8 @@ test('a tab with a view pane closes only the candidate pane, and is never put aw
 });
 
 // S4: what counts as knowing the last prompt.
-test('a transcript with no timestamps is unknown; a typed "<" prompt counts', () => {
-  const box = scratch();
+test('a transcript with no timestamps is unknown; a typed "<" prompt counts', (t) => {
+  const box = scratch(t);
   const at = (minutes) => new Date(NOW - minutes * 60000).toISOString();
   const user = (minutes, content) => ({
     type: 'user',

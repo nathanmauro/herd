@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -29,8 +29,11 @@ const X = { title: 'not a phase' }
 const assistant = (content) => `${JSON.stringify({ type: 'assistant', message: { content } })}\n`;
 
 // A session folder as Claude leaves it mid-run: backend done, web running, a finished earlier run.
-function session() {
+function session(t) {
   const root = mkdtempSync(join(tmpdir(), 'herd-deep-'));
+
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
   const dir = join(root, 'abc');
   const run = join(dir, 'subagents', 'workflows', 'wf_live-1');
   const old = join(dir, 'subagents', 'workflows', 'wf_old-2');
@@ -99,8 +102,8 @@ test('resultLine reads structured verdicts as their summary or fields', () => {
   assert.equal(resultLine('Plain words\nsecond'), 'Plain words');
 });
 
-test('deep view shows the live run by phase, newest agent first, and the finished one briefly', () => {
-  const view = deepOf(session());
+test('deep view shows the live run by phase, newest agent first, and the finished one briefly', (t) => {
+  const view = deepOf(session(t));
   const now = Date.now();
   const text = deepLines(view, now).join('\n');
 
