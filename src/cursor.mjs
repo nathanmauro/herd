@@ -22,7 +22,7 @@ export const cursorPath = () => join(stateDir(), 'cursor.jsonl');
  * finished turns herd has watched sit unseen (`terminal:session:turn`). Bad lines are skipped.
  */
 export function openBook(path = cursorPath()) {
-  const book = { path, cursors: new Map(), unseen: new Set() };
+  const book = { path, cursors: new Map(), unseen: new Map() };
   let text;
 
   try {
@@ -39,7 +39,7 @@ export function openBook(path = cursorPath()) {
     const entry = parsed(line);
 
     if (entry?.how === 'unseen') {
-      book.unseen.add(entry.key);
+      book.unseen.set(entry.key, entry);
     } else if (entry && !(book.cursors.get(entry.session)?.at >= entry.at)) {
       book.cursors.set(entry.session, entry);
     }
@@ -58,7 +58,9 @@ function parsed(line) {
   }
 
   if (entry?.how === 'unseen') {
-    return typeof entry.key === 'string' ? entry : null;
+    const snapshot = Number.isFinite(entry.at) && Number.isFinite(entry.recordedAt);
+
+    return typeof entry.key === 'string' && snapshot ? entry : null;
   }
 
   const valid = typeof entry?.session === 'string' && Number.isFinite(entry.at);
@@ -97,22 +99,32 @@ export function advanceCursor(book, session, newest, { how, terminal, now }) {
   return advance;
 }
 
-// Notes that herd saw this finished turn unseen, once.
-function noteUnseen(book, key, now) {
+// Notes, once, that herd saw this finished turn unseen, with the newest row it had then: a
+// later look can only have covered that much.
+function noteUnseen(book, key, newest, now) {
   if (!book.unseen.has(key)) {
-    append(book, { how: 'unseen', key, recordedAt: now });
-    book.unseen.add(key);
+    const note = { how: 'unseen', key, at: newest.at, turn: newest.turn, recordedAt: now };
+
+    append(book, note);
+    book.unseen.set(key, note);
   }
 }
 
-// Enough of a transcript's end to hold its last timestamped rows, even after a long tool result.
+// Enough of a transcript's end to hold its last rows, even after a long tool result.
 const NEWEST_BYTES = 1024 * 1024;
 
+// A row stamped this far ahead of the clock is a bad stamp, not a time to trust.
+const FUTURE_MS = 5 * 60 * 1000;
+
+// Rows a person reads: prompts, answers, tool traffic. Claude appends `system` rows (hook
+// summaries, turn length, away recaps) after a turn ends; those don't make it unread.
+const NOT_CONTENT = new Set(['system', 'summary', 'api-request', 'permission-mode']);
+
 /**
- * The newest timestamped row of a transcript: `{ at, turn }`, `turn` its uuid when it has one.
- * Null when there is none to read. Rows without a time (titles, settings) don't count.
+ * The last content row of a transcript in file order: `{ at, turn }`, `turn` its uuid when it
+ * has one. Null when there is none to read, or when its stamp is in the future.
  */
-export function newestTurnOf(path) {
+export function newestTurnOf(path, now = Date.now()) {
   if (!path) {
     return null;
   }
@@ -127,20 +139,13 @@ export function newestTurnOf(path) {
     return null;
   }
 
-  let newest = null;
+  const rows = text.split('\n').map(contentRow).filter(Boolean);
+  const newest = rows.at(-1) ?? null;
 
-  for (const line of text.split('\n')) {
-    const row = stamped(line);
-
-    if (row && (!newest || row.at >= newest.at)) {
-      newest = row;
-    }
-  }
-
-  return newest;
+  return newest && newest.at <= now + FUTURE_MS ? newest : null;
 }
 
-function stamped(line) {
+function contentRow(line) {
   let record;
 
   try {
@@ -151,7 +156,20 @@ function stamped(line) {
 
   const at = Date.parse(record?.timestamp ?? record?.created_at ?? '');
 
-  return Number.isFinite(at) ? { at, turn: record.uuid ?? record.id ?? null } : null;
+  if (!Number.isFinite(at) || NOT_CONTENT.has(record.type)) {
+    return null;
+  }
+
+  return { at, turn: record.uuid ?? record.id ?? null };
+}
+
+// Whether `cursor` covers `newest`: the same row by id when both have one, else by time.
+function covers(cursor, newest) {
+  if (cursor.turn && newest.turn) {
+    return cursor.turn === newest.turn;
+  }
+
+  return newest.at <= cursor.at;
 }
 
 /**
@@ -166,46 +184,61 @@ export function herdrMark(detail) {
 }
 
 /**
- * Whether the user has read everything a finished session produced: `{ read, since, why }`.
+ * Whether the user has read everything a finished session produced: `{ read, since, how, why }`.
  *
  * Herdr bumps `turn` when a turn starts, so `seen >= turn` alone may only mean a look while it
- * was still working. The mark moves the cursor only when it must have come after the answer:
- * herd saw this finished turn unseen before and now it is seen, or its tab is on screen now.
- * `since` is when herd first recorded the cursor at this point.
+ * was still working, and a selected tab isn't a person looking. The mark moves the cursor only
+ * when herd saw this finished turn unseen before, it is seen now, and someone used the Mac
+ * since (`idleMs`, from HIDIdleTime). It moves only as far as herd's note of that turn: rows
+ * written after it stay unread. `since` is when herd recorded the cursor at this point.
  */
 export function readStateOf(row, detail, context) {
-  const { book, now, onScreen = false, newest = newestTurnOf(row.path) } = context;
+  const { book, now, idleMs = null } = context;
+  const newest = context.newest === undefined ? newestTurnOf(row.path, now) : context.newest;
 
   if (!row.session) {
-    return { read: false, since: null, why: 'no session to keep a read cursor for' };
+    return unread('no session to keep a read cursor for');
   }
 
   if (!newest) {
-    return { read: false, since: null, why: "can't read when its transcript last moved" };
+    return unread("can't read its transcript's last row");
   }
 
   const mark = herdrMark(detail);
   const key = mark ? `${row.address}:${row.session}:${mark.turn}` : null;
+  const note = key ? book.unseen.get(key) : null;
 
   if (mark && mark.seen < mark.turn) {
-    noteUnseen(book, key, now);
-  } else if (mark && (onScreen || book.unseen.has(key))) {
-    const how = onScreen ? 'on screen' : 'herdr.seen';
-
-    advanceCursor(book, row.session, newest, { how, terminal: row.address, now });
+    noteUnseen(book, key, newest, now);
+  } else if (mark && note && Number.isFinite(idleMs) && idleMs < now - note.recordedAt) {
+    advanceCursor(book, row.session, note, { how: 'herdr.seen', terminal: row.address, now });
   }
 
   const cursor = book.cursors.get(row.session);
 
-  if (cursor && newest.at <= cursor.at) {
-    return { read: true, since: cursor.recordedAt, why: null };
+  if (cursor && covers(cursor, newest)) {
+    return { read: true, since: cursor.recordedAt, how: cursor.how, why: null };
   }
 
   if (mark && mark.seen >= mark.turn) {
-    return { read: false, since: null, why: 'seen, maybe only mid-turn; herd ack it once read' };
+    return unread('seen in Herdr, but not provably after its answer; herd ack it once read');
   }
 
-  return { read: false, since: null, why: 'unread' };
+  return unread('unread');
+}
+
+const unread = (why) => ({ read: false, since: null, how: null, why });
+
+/** Time since the last keyboard or mouse input on this Mac, in ms; null when unreadable. */
+export function hidIdleMs(run) {
+  try {
+    const out = run('ioreg', ['-c', 'IOHIDSystem', '-d', '4'], 5000);
+    const ns = Number(/"HIDIdleTime" = (\d+)/.exec(out)?.[1]);
+
+    return Number.isFinite(ns) ? ns / 1e6 : null;
+  } catch {
+    return null;
+  }
 }
 
 export const closedPath = () => join(stateDir(), 'closed.jsonl');
@@ -214,4 +247,29 @@ export const closedPath = () => join(stateDir(), 'closed.jsonl');
 export function recordClosed(entry, path = closedPath()) {
   mkdirSync(dirname(path), { recursive: true });
   appendFileSync(path, `${JSON.stringify(entry)}\n`);
+}
+
+/** How many closes closed.jsonl records at or after `since`. */
+export function closedSince(since, path = closedPath()) {
+  let text;
+
+  try {
+    text = readFileSync(path, 'utf8');
+  } catch (e) {
+    if (e.code === 'ENOENT') {
+      return 0;
+    }
+
+    throw e;
+  }
+
+  return text.split('\n').filter((line) => closedAt(line) >= since).length;
+}
+
+function closedAt(line) {
+  try {
+    return JSON.parse(line).at ?? -Infinity;
+  } catch {
+    return -Infinity;
+  }
 }

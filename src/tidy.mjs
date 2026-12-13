@@ -22,7 +22,15 @@ import {
   tidyPlan,
   withOutcomes,
 } from './fleet.mjs';
-import { advanceCursor, newestTurnOf, openBook, readStateOf, recordClosed } from './cursor.mjs';
+import {
+  advanceCursor,
+  newestTurnOf,
+  openBook,
+  closedSince,
+  hidIdleMs,
+  readStateOf,
+  recordClosed,
+} from './cursor.mjs';
 import { hookJson, lineageHook, lineageMap, protectedLookup } from './hooks.mjs';
 import { feed, herdrWindow, liveRows } from './rows.mjs';
 import { classify } from './transcripts/search-shape.mjs';
@@ -115,6 +123,12 @@ function ackOne(row, address, book) {
     return `refused ${address}: ${row ? 'no session on record for it' : 'not in the window'}`;
   }
 
+  if (row.status === 'working' || row.status === 'blocked') {
+    process.exitCode = 1;
+
+    return `refused ${address}: still ${row.status}; ack it once it has finished`;
+  }
+
   const newest = newestTurnOf(row.path);
 
   if (!newest) {
@@ -127,11 +141,19 @@ function ackOne(row, address, book) {
 
   const turn = terminalDetail(address)?.turn;
 
-  if (Number.isInteger(turn) && turn > 0) {
-    run('hc', ['label', address, `herdr.seen=${turn}`]);
+  let marked = '';
+
+  try {
+    if (Number.isInteger(turn) && turn > 0) {
+      run('hc', ['label', address, `herdr.seen=${turn}`]);
+    }
+  } catch (e) {
+    marked = ` (Herdr's seen mark not set: ${e.message})`;
   }
 
-  return `read: ${address} ${row.space} / ${row.tab}, up to ${new Date(newest.at).toISOString()}`;
+  const upTo = new Date(newest.at).toISOString();
+
+  return `read: ${address} ${row.space} / ${row.tab}, up to ${upTo}${marked}`;
 }
 
 export function away(argv) {
@@ -176,9 +198,11 @@ export function busyWorkOf(row, detail, tools = HELD_TOOLS) {
   const children = pid ? childrenOf(pid, tools.pgrep) : null;
   const processes = children ? null : "can't read its processes";
   const named = children?.length ? `processes: ${children.join(', ')}` : null;
-  const live =
-    row.path && row.program === 'claude' ? deepSummary(deepOf(row.path), Date.now()) : [];
-  const parts = [processes, named, ...live].filter(Boolean);
+  const claude = row.path && row.program === 'claude';
+  const live = claude ? deepSummary(deepOf(row.path), Date.now()) : [];
+  const scheduled = claude ? pendingOf(row.path).scheduled : [];
+  const later = scheduled.length ? `scheduled: ${scheduled.join(', ')}` : null;
+  const parts = [processes, named, ...live, later].filter(Boolean);
 
   return parts.length ? parts.join('; ') : null;
 }
@@ -281,7 +305,7 @@ export function lastPromptOf(path, since) {
 
   const whole = size <= PROMPT_BYTES;
   const stamped = text.split('\n').map(promptStamp).filter(Boolean);
-  const prompts = stamped.filter((s) => s.prompt).map((s) => s.at);
+  const prompts = stamped.filter((s) => s.prompt);
 
   // Nothing with a time on it proves nothing, not even an empty session.
   if (!stamped.length) {
@@ -289,7 +313,9 @@ export function lastPromptOf(path, since) {
   }
 
   if (prompts.length) {
-    return { at: Math.max(...prompts), known: true };
+    const newest = prompts.reduce((a, b) => (b.at >= a.at ? b : a));
+
+    return { at: newest.at, known: true, from: newest.from };
   }
 
   const oldest = Math.min(...stamped.map((s) => s.at));
@@ -317,7 +343,73 @@ function promptStamp(line) {
     return null;
   }
 
-  return { at, prompt: isPrompt(record, line) };
+  const prompt = isPrompt(record, line);
+
+  return { at, prompt, from: prompt ? senderOf(record) : null };
+}
+
+// The session a `herd send` came from: its text starts with the <hc from="t…"> wrapper.
+const SENT = /^\s*<hc from="([^"]+)"/;
+
+function senderOf(record) {
+  const text = record.type === 'user' ? promptText(record) : null;
+
+  return SENT.exec(text ?? '')?.[1] ?? null;
+}
+
+// Tools that leave work for later in a session that looks idle: a wakeup, a cron, a monitor, a
+// trigger or a subscription. Seen anywhere in the transcript tail, the session counts as busy.
+const SCHEDULED =
+  /"name":"(ScheduleWakeup|CronCreate|RemoteTrigger|Monitor|[^"]*[Ss]ubscribe[^"]*)"|<command-name>\/loop</g;
+
+/**
+ * What a transcript says is still pending: `scheduled` (tool names, or /loop) and `asks`, whether
+ * the last answer ends on a question. Unreadable reads as scheduled work.
+ */
+export function pendingOf(path) {
+  let text;
+
+  try {
+    const size = statSync(path).size;
+
+    text = readTail(path, Math.max(0, size - PROMPT_BYTES), size).text;
+  } catch {
+    return { scheduled: ['transcript unreadable'], asks: false };
+  }
+
+  const scheduled = [...new Set([...text.matchAll(SCHEDULED)].map((m) => m[1] ?? '/loop'))];
+
+  return { scheduled, asks: lastAnswerAsks(text) };
+}
+
+function lastAnswerAsks(text) {
+  const lines = text.split('\n');
+
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const words = answerText(lines[i]);
+
+    if (words !== null) {
+      return words.trimEnd().endsWith('?');
+    }
+  }
+
+  return false;
+}
+
+// An assistant row's text, or null for any other row or one with no text.
+function answerText(line) {
+  let record;
+
+  try {
+    record = JSON.parse(line);
+  } catch {
+    return null;
+  }
+
+  const content = record?.type === 'assistant' ? record.message?.content : null;
+  const parts = Array.isArray(content) ? content.filter((p) => p?.type === 'text') : [];
+
+  return parts.length ? parts.map((p) => p.text ?? '').join('\n') : null;
 }
 
 // What Claude Code injects as a user turn, on builds that don't stamp `origin`. Anything else
@@ -375,6 +467,9 @@ const TIDY_IO = {
   book: () => openBook(),
   readState: (row, detail, context) => readStateOf(row, detail, context),
   closed: (entry) => recordClosed(entry),
+  closedSince: (since) => closedSince(since),
+  idle: () => hidIdleMs(run),
+  asks: (row) => (row.program === 'claude' ? pendingOf(row.path).asks : false),
   lastPrompt: (row, since) => lastPromptOf(row.path, since),
   focus: focusedTab,
   inUse: () => protectedLookup(),
@@ -424,7 +519,7 @@ function stopsOf({ inUse, focus, lineage, self, apply, auto }) {
 }
 
 // What tidy needs to know about one row before planning. Only old sessions get the costly reads.
-function withFacts(row, io, { focus, since, book, now }) {
+function withFacts(row, io, { focus, since, book, now, idleMs }) {
   if (!isAgent(row)) {
     return row;
   }
@@ -446,7 +541,7 @@ function withFacts(row, io, { focus, since, book, now }) {
   }
 
   if (!row.superseded) {
-    return finishedFacts(facts, detail, io, { since, book, now });
+    return finishedFacts(facts, detail, io, { since, book, now, idleMs });
   }
 
   facts.prompt = io.lastPrompt(row, since);
@@ -460,20 +555,22 @@ function withFacts(row, io, { focus, since, book, now }) {
 
 // A finished current session's read state, and once it has been read long enough, its last
 // prompt and whatever it still runs. Working or needs-you sessions are left as they are.
-function finishedFacts(facts, detail, io, { since, book, now }) {
+function finishedFacts(facts, detail, io, { since, book, now, idleMs }) {
   const finished = facts.status === 'done' || facts.status === 'idle';
 
   if (!finished || !io.readState || !book || !detail) {
     return facts;
   }
 
-  facts.readState = io.readState(facts, detail, { book, now, onScreen: facts.focused });
+  facts.readState = io.readState(facts, detail, { book, now, idleMs });
+  facts.cwd = detail.cwd ?? null;
 
   const due = facts.readState.read && now - facts.readState.since >= READ_GRACE_MS;
 
   if (due) {
     facts.prompt = io.lastPrompt(facts, since);
     facts.busyWork = io.busyWork(facts, detail);
+    facts.asks = io.asks ? io.asks(facts) : null;
 
     if (facts.holding) {
       facts.heldWork = io.heldWork(facts, detail);
@@ -517,7 +614,8 @@ export function tidyReport(argv, io = TIDY_IO) {
       : 'herdr');
   const only = named.length ? (backend === 'herdr' ? named.map(stripHcPrefix) : named) : null;
   const book = bookOf(io);
-  const facts = { focus, since: now - RECENT_PROMPT_MS, book, now };
+  const idleMs = io.idle ? io.idle() : null;
+  const facts = { focus, since: now - RECENT_PROMPT_MS, book, now, idleMs };
   const checked = rows.map((r) => withFacts(r, io, facts));
 
   let report = tidyPlan(checked, {
@@ -531,6 +629,8 @@ export function tidyReport(argv, io = TIDY_IO) {
     only,
     backend,
     auto,
+    readByName: apply && !auto && !only,
+    budget: auto ? hourlyBudget(io, now) : Infinity,
   });
 
   if (lineage === null && !apply) {
@@ -618,11 +718,41 @@ function logClosed(row, io) {
       path: row.path,
       space: row.space,
       tab: row.tab,
+      cwd: row.cwd ?? null,
       why: row.superseded ? 'replaced' : 'finished and read',
+      readHow: row.readState?.how ?? null,
+      resume: resumeCommand(row),
     });
   } catch (e) {
     process.stderr.write(`herd: closed ${row.address} but couldn't log it (${e.message})\n`);
   }
+}
+
+/** The most sessions unattended runs close in any hour, counted from closed.jsonl. */
+export const HOURLY_MAX = 24;
+
+// How many more closes this hour allows; none when the ledger can't be read.
+function hourlyBudget(io, now) {
+  if (!io.closedSince) {
+    return 0;
+  }
+
+  try {
+    return Math.max(0, HOURLY_MAX - io.closedSince(now - 60 * 60 * 1000));
+  } catch {
+    return 0;
+  }
+}
+
+// How to bring a closed session back.
+function resumeCommand(row) {
+  if (!row.session) {
+    return null;
+  }
+
+  const resume = { claude: 'claude --resume', codex: 'codex resume' }[row.program];
+
+  return resume ? `${resume} ${row.session}` : null;
 }
 
 // The read book, or null when it can't be read: no session then counts as read.
@@ -672,17 +802,27 @@ function stillRead(before, after, io, book) {
     return null;
   }
 
-  let detail;
+  let detail = null;
 
   try {
     detail = io.detail(after.address);
   } catch {
+    // Left null: refused below.
+  }
+
+  if (!detail) {
     return "can't read its terminal again";
   }
 
-  const state = io.readState(after, detail, { book, now: io.now(), onScreen: false });
+  const state = io.readState(after, detail, { book, now: io.now(), idleMs: null });
 
-  return state.read ? null : state.why;
+  if (!state.read) {
+    return state.why;
+  }
+
+  const busy = io.busyWork(after, detail);
+
+  return busy ? `still running work (${busy})` : null;
 }
 
 export function tidy(argv) {
@@ -714,8 +854,9 @@ export function autoLogLines(text) {
  */
 async function tidyEvery(argv) {
   const minutes = numberOption(argv, '--every', NaN);
+  const inRange = minutes >= 1 && minutes <= 1440;
 
-  if (!argv.includes('--auto') || Number.isNaN(minutes) || argv.includes('--json')) {
+  if (!argv.includes('--auto') || !inRange || argv.includes('--json')) {
     process.exitCode = 2;
 
     return TIDY_USAGE;
@@ -724,8 +865,17 @@ async function tidyEvery(argv) {
   const once = argv.filter((a, i) => a !== '--every' && argv[i - 1] !== '--every');
   const herd = fileURLToPath(new URL('./herd.mjs', import.meta.url));
 
+  const interval = minutes * 60 * 1000;
+  let last = null;
+
   for (;;) {
-    const run = spawnSync(process.execPath, [herd, '--backend', 'herdr', 'tidy', ...once], {
+    // The first run, or one after a sleep (the read clocks ran on), looks; the next one closes.
+    const woke = last === null || Date.now() - last > 2 * interval;
+    const args = woke ? once.filter((a) => a !== '--auto') : once;
+
+    last = Date.now();
+
+    const run = spawnSync(process.execPath, [herd, '--backend', 'herdr', 'tidy', ...args], {
       encoding: 'utf8',
       timeout: 5 * 60 * 1000,
     });
@@ -733,7 +883,11 @@ async function tidyEvery(argv) {
     const lines = autoLogLines(run.stdout ?? '');
     const trouble = run.error?.message ?? run.stderr?.trim();
 
-    for (const line of lines.length ? lines : ['tidy --auto: printed no summary']) {
+    const fallback = woke
+      ? 'tidy: looked only (first run, or after a gap)'
+      : 'tidy --auto: no summary';
+
+    for (const line of lines.length ? lines : [fallback]) {
       process.stdout.write(`${stamp} ${line}\n`);
     }
 
@@ -741,6 +895,6 @@ async function tidyEvery(argv) {
       process.stdout.write(`${stamp} stderr: ${trouble.split('\n').join(' | ')}\n`);
     }
 
-    await delay(minutes * 60 * 1000);
+    await delay(interval);
   }
 }

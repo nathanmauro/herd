@@ -381,7 +381,7 @@ const step = (command, args, rows) => ({
 export function tidyPlan(rows, options = {}) {
   const { lineage = null, away = false, self = null, inUse = null, stop = [] } = options;
   const { staleDays = 3, now = Date.now(), only = null, backend = 'herdr' } = options;
-  const { auto = false, autoMax = AUTO_MAX } = options;
+  const { auto = false, autoMax = AUTO_MAX, budget = Infinity, readByName = false } = options;
   const herdCmd = backend && backend !== 'herdr' ? `herd --backend ${backend}` : 'herd';
 
   const candidates = rows.filter((r) => r.superseded && isAgent(r) && !isExited(r));
@@ -392,8 +392,8 @@ export function tidyPlan(rows, options = {}) {
 
   for (const row of [...candidates, ...readOnes]) {
     const why = row.superseded
-      ? (tidyRefusal(row, { stop, now }) ?? (auto ? autoRefusal(row) : null))
-      : (readRefusal(row, now) ?? tidyRefusal(row, { stop, now }));
+      ? (tidyRefusal(row, { stop, now }) ?? (auto ? autoRefusal(row, now) : null))
+      : (readRefusal(row, rows, now) ?? tidyRefusal(row, { stop, now }));
 
     if (why) {
       verdicts.set(row.address, { action: 'skip', why });
@@ -401,12 +401,15 @@ export function tidyPlan(rows, options = {}) {
       verdicts.set(row.address, { action: 'already away', why: null });
     } else if (only && !only.includes(row.address)) {
       verdicts.set(row.address, { action: 'not named', why: null });
+    } else if (readByName && !row.superseded) {
+      // A bare --apply takes old sessions only; a read one goes by name or under --auto.
+      verdicts.set(row.address, { action: 'not named', why: null });
     } else {
       passing.push(row);
     }
   }
 
-  const allowed = auto ? withinRunLimit(passing, autoMax, verdicts) : passing;
+  const allowed = auto ? withinRunLimit(passing, Math.min(autoMax, budget), verdicts) : passing;
   const gated = away ? sharedTabsHeld(rows, allowed, verdicts) : allowed;
   const addresses = gated.map((r) => r.address);
   // Away hides a tab too, so a working or needs-you predecessor stays in sight either way.
@@ -461,9 +464,17 @@ const HANDED_OVER = new Set(['frozen', 'holding']);
  * Why an unattended run (`herd tidy --auto`) leaves a candidate that passed every other check:
  * it closes only predecessors the lineage hook confirms have handed over to a newer generation.
  */
-function autoRefusal(row) {
+function autoRefusal(row, now) {
   if (!row.lineage) {
     return 'old by name only; unattended runs close only lineage-confirmed predecessors';
+  }
+
+  if (!(row.at > 0)) {
+    return "can't tell when it last moved";
+  }
+
+  if (now - row.at < READ_GRACE_MS) {
+    return `replaced, last moved ${ago(row.at, now)} ago; closes 30 minutes after`;
   }
 
   if (!HANDED_OVER.has(row.lineage.state)) {
@@ -475,15 +486,16 @@ function autoRefusal(row) {
   return null;
 }
 
-// Least recently active first, so the oldest tabs go when a run hits the limit.
+// Least recently active first, so the oldest tabs go when a run hits its limit (per run, and
+// what is left of the hourly budget).
 function withinRunLimit(passing, max, verdicts) {
-  const byAge = [...passing].sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
+  const byAge = [...passing].sort((a, b) => a.at - b.at);
   const kept = byAge.slice(0, max);
 
   for (const row of byAge.slice(max)) {
     verdicts.set(row.address, {
       action: 'skip',
-      why: `over this run's limit of ${max}; the next run takes it`,
+      why: `over this run's limit of ${max}; a later run takes it`,
     });
   }
 
@@ -508,8 +520,12 @@ const isFinishedCurrent = (row) =>
  * Why a finished session the user has read all of stays open: read less than READ_GRACE_MS
  * ago, or it still runs work (`row.readState`, `row.busyWork`, set by tidy.mjs).
  */
-function readRefusal(row, now) {
+function readRefusal(row, rows, now) {
   const state = row.readState;
+
+  if (!Number.isFinite(state.since)) {
+    return "can't tell when it was read";
+  }
 
   if (now - state.since < READ_GRACE_MS) {
     const when = ago(state.since, now);
@@ -526,7 +542,35 @@ function readRefusal(row, now) {
     return `still running work (${row.busyWork})`;
   }
 
+  return askedRefusal(row) ?? lineageRefusal(row, rows);
+}
+
+// Step one collects only what the user asked for himself: a last prompt sent by another
+// session is that session's to collect, and an answer ending on a question waits for him.
+function askedRefusal(row) {
+  if (row.prompt?.known && row.prompt.at === null) {
+    return "can't tell who asked for its last turn";
+  }
+
+  if (row.prompt?.from) {
+    return `asked by ${row.prompt.from}; its result goes back there`;
+  }
+
+  if (row.asks !== false) {
+    return row.asks ? 'its last answer asks a question' : "its last answer wasn't read";
+  }
+
   return null;
+}
+
+// Closing the newest generation while older ones are open would leave them looking current.
+function lineageRefusal(row, rows) {
+  const id = row.lineage?.id;
+  const older = id ? rows.filter((r) => r.lineage?.id === id && r.address !== row.address) : [];
+
+  return older.length
+    ? `older generations still open: ${older.map((r) => r.address).join(', ')}`
+    : null;
 }
 
 /** A prompt this recent means the user may still be reading or typing there. */
