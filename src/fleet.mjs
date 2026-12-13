@@ -549,7 +549,7 @@ function readRefusal(row, rows, now) {
 // session is that session's to collect, and an answer ending on a question waits for him.
 function askedRefusal(row) {
   if (row.prompt?.known && row.prompt.at === null) {
-    return "can't tell who asked for its last turn";
+    return "can't tell who asked for its last turn (no prompt in the transcript's last 8 MB)";
   }
 
   if (row.prompt?.from) {
@@ -971,9 +971,46 @@ export function tidyLines(report, { applied = false, now = Date.now(), backend =
     lines.push(`  ${report.idleLeftOut} left out: no activity age on record`);
   }
 
+  const skips = skipGroups(report);
+
+  if (skips) {
+    lines.push(skips);
+  }
+
   lines.push(summaryLine(report, applied, backend));
 
   return lines;
+}
+
+// Skip reasons with their details folded away, so like skips count together.
+const SKIP_SHAPES = [
+  [/\(([a-z ]+?)(:[^)]*)?\)/g, '($1)'],
+  [/^read .* ago; closes once read 30 minutes$/, 'read under 30 minutes ago'],
+  [/^user prompted it .*/, 'user prompted it in the last 15 minutes'],
+  [/^replaced, last moved .*/, 'replaced, moved in the last 30 minutes'],
+  [/^asked by .*/, 'asked by another session'],
+  [/^older generations still open: .*/, 'older generations still open'],
+  [/^over this run's limit of .*/, "over this run's limit"],
+];
+
+/** "skips: 33 still running work (processes), 9 read under 30 minutes ago", or null. */
+export function skipGroups(report) {
+  const entries = [
+    ...report.chains.flatMap((c) => c.predecessors),
+    ...report.legacy,
+    ...report.read,
+  ];
+  const counts = new Map();
+
+  for (const e of entries.filter((x) => x.action === 'skip' && x.why)) {
+    const shape = SKIP_SHAPES.reduce((why, [from, to]) => why.replace(from, to), e.why);
+
+    counts.set(shape, (counts.get(shape) ?? 0) + 1);
+  }
+
+  const groups = [...counts].sort((a, b) => b[1] - a[1]).map(([why, n]) => `${n} ${why}`);
+
+  return groups.length ? `skips: ${groups.join('; ')}` : null;
 }
 
 // Says so when the map's newest generation isn't on screen and an older one is kept instead.

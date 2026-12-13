@@ -17,6 +17,8 @@ import {
   autoLogLines,
   heldWorkOf,
   isClaudeGitWatcher,
+  busyWorkOf,
+  isSessionPlumbing,
   lastPromptOf,
   pendingOf,
   tidyReport,
@@ -1459,7 +1461,7 @@ test('step one leaves what another session asked for, a question, or an unknown 
   const report = tidyJson(['--auto'], fake({ readStates, prompts, asking: ['t12'] }).io);
   const why = (address) => finishedEntry(report, address).why;
 
-  assert.equal(why('t5'), "can't tell who asked for its last turn");
+  assert.match(why('t5'), /^can't tell who asked for its last turn/);
   assert.equal(why('t14'), 'asked by t3nk; its result goes back there');
   assert.equal(why('t12'), 'its last answer asks a question');
 });
@@ -1556,4 +1558,61 @@ test('a long-lived session turns unread at every new answer and read once each i
   }
 
   assert.equal(book().cursors.get('s7').turn, 'answer-4');
+});
+
+// 2026-12-13, 17:16: herd-gc closed 1 tab in an hour. 33 Codex sessions and 3 Claude sessions
+// were "still running work" for nothing but MCP servers and Codex's own helpers.
+const PLUMBING = new URL('./fixtures/tidy/plumbing-children-2026-12-13.txt', import.meta.url);
+
+test('MCP servers and Codex helpers are plumbing; any other child is work', (t) => {
+  const box = scratch(t);
+  const listing = readFileSync(PLUMBING, 'utf8');
+  const commands = listing
+    .trimEnd()
+    .split('\n')
+    .map((line) => line.replace(/^\d+ /, ''));
+
+  for (const command of commands) {
+    assert.equal(isSessionPlumbing(command), true, command);
+  }
+
+  for (const work of ['node train.mjs', 'python3 compute_mcpx.py', 'caffeinate -i -t 300', AWAIT]) {
+    assert.equal(isSessionPlumbing(work), false, work);
+  }
+
+  const row = { address: 't1', session: 's1', path: null, program: 'codex' };
+  const pgrep = (text) => box.script('pgrep', `cat <<'EOF2'\n${text}\nEOF2`);
+  const tools = (text) => ({ lineage: () => null, pgrep: pgrep(text), projects: box.dir });
+
+  assert.equal(busyWorkOf(row, { foreground: { pid: 42 } }, tools(listing.trimEnd())), null);
+  assert.equal(
+    busyWorkOf(row, { foreground: { pid: 42 } }, tools(`${listing.trimEnd()}\n9 node train.mjs`)),
+    'processes: node'
+  );
+});
+
+test('a wakeup is pending until its delay has passed; a stop or a fired one is not', (t) => {
+  const box = scratch(t);
+  const wake = (minutesAgo, input) => ({
+    type: 'assistant',
+    timestamp: new Date(NOW - minutesAgo * 60000).toISOString(),
+    message: { content: [{ type: 'tool_use', name: 'ScheduleWakeup', input }] },
+  });
+  const pending = (...rows) =>
+    pendingOf(box.file(`w${rows.length}-${Math.random()}.jsonl`, jsonl(...rows)), NOW).scheduled;
+
+  assert.deepEqual(pending(wake(5, { delaySeconds: 1200 })), ['ScheduleWakeup']);
+  assert.deepEqual(pending(wake(180, { delaySeconds: 1200 })), []);
+  assert.deepEqual(pending(wake(5, { delaySeconds: 1200 }), wake(1, { stop: true })), []);
+  assert.deepEqual(pending(wake(5, {})), ['ScheduleWakeup']);
+});
+
+test('the pass log groups skips by reason with counts', () => {
+  const readStates = { t12: readFor(10), t14: readFor(45) };
+  const { io } = fake({ readStates, busy: { t14: 'processes: node' } });
+  const { text } = tidyReport(['--auto'], io);
+  const skips = autoLogLines(text).find((line) => line.startsWith('skips:'));
+
+  assert.match(skips, /still running work \(processes\)/);
+  assert.match(skips, /1 read under 30 minutes ago/);
 });

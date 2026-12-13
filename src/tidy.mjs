@@ -264,7 +264,7 @@ function childrenOf(pid, pgrep = 'pgrep') {
   return out
     .split('\n')
     .map((line) => line.trim().replace(/^\d+\s+/, ''))
-    .filter((command) => command && !isClaudeGitWatcher(command))
+    .filter((command) => command && !isSessionPlumbing(command))
     .map((command) => basename(command.split(/\s+/)[0]) || '?');
 }
 
@@ -279,6 +279,26 @@ const GIT_WATCHER = new RegExp(
 
 /** Whether a child's command line is Claude Code's git watcher, not work the session holds. */
 export const isClaudeGitWatcher = (command) => GIT_WATCHER.test(command);
+
+// A stdio MCP server: `mcp` as its own word in the command line (mcp-remote, jobscout_mcp.stdio,
+// ./mcp/server.mjs, "computer-history mcp"). Started with the session, alive as long as it is.
+const MCP_SERVER = /(^|[\s/._-])mcp([\s/._-]|$)/i;
+
+// Codex CLI's own helpers: its code-mode host and the node REPL Codex.app ships for it.
+const CODEX_HELPER = [
+  /^\S*\/codex-code-mode-host --listen /,
+  /^\/Applications\/Codex\.app\/Contents\/Resources\/cua_node\/bin\/node_repl( |$)/,
+];
+
+/**
+ * Whether a child is part of how the agent runs rather than work it holds: Claude Code's git
+ * watcher, an MCP server, or a Codex helper. 2026-12-13: these kept every Codex session and any
+ * Claude session with a stdio MCP server from ever closing.
+ */
+export const isSessionPlumbing = (command) =>
+  isClaudeGitWatcher(command) ||
+  MCP_SERVER.test(command) ||
+  CODEX_HELPER.some((shape) => shape.test(command));
 
 // Enough of a transcript's end to find the last user prompt; read a bounded window.
 const PROMPT_BYTES = 8 * 1024 * 1024;
@@ -357,16 +377,19 @@ function senderOf(record) {
   return SENT.exec(text ?? '')?.[1] ?? null;
 }
 
-// Tools that leave work for later in a session that looks idle: a wakeup, a cron, a monitor, a
-// trigger or a subscription. Seen anywhere in the transcript tail, the session counts as busy.
-const SCHEDULED =
-  /"name":"(ScheduleWakeup|CronCreate|RemoteTrigger|Monitor|[^"]*[Ss]ubscribe[^"]*)"|<command-name>\/loop</g;
+// Tools that leave work for a later time in a session that looks idle. A wakeup is pending
+// until its delay has passed (with a margin for a late fire); a stop call ends it. Crons,
+// triggers and subscriptions outlive the turn, so any one seen counts. A Monitor counts for an
+// hour after it starts (its process, if any, is a child and counted there).
+const WAKEUP_MARGIN_MS = 10 * 60 * 1000;
+const MONITOR_MS = 60 * 60 * 1000;
+const LASTING = /^(CronCreate|RemoteTrigger|.*[Ss]ubscribe.*)$/;
 
 /**
- * What a transcript says is still pending: `scheduled` (tool names, or /loop) and `asks`, whether
- * the last answer ends on a question. Unreadable reads as scheduled work.
+ * What a transcript says is still pending: `scheduled` (tool names) and `asks`, whether the last
+ * answer ends on a question. Unreadable reads as scheduled work.
  */
-export function pendingOf(path) {
+export function pendingOf(path, now = Date.now()) {
   let text;
 
   try {
@@ -377,9 +400,65 @@ export function pendingOf(path) {
     return { scheduled: ['transcript unreadable'], asks: false };
   }
 
-  const scheduled = [...new Set([...text.matchAll(SCHEDULED)].map((m) => m[1] ?? '/loop'))];
+  return { scheduled: scheduledIn(text, now), asks: lastAnswerAsks(text) };
+}
 
-  return { scheduled, asks: lastAnswerAsks(text) };
+function scheduledIn(text, now) {
+  const pending = new Set();
+  let wakeup = null;
+
+  for (const { name, input, at } of toolUses(text)) {
+    if (name === 'ScheduleWakeup') {
+      wakeup = input?.stop ? null : { at, delay: Number(input?.delaySeconds) * 1000 };
+    } else if (name === 'Monitor' && now - at < MONITOR_MS) {
+      pending.add('Monitor');
+    } else if (LASTING.test(name)) {
+      pending.add(name);
+    }
+  }
+
+  // A wakeup with no readable delay is taken as pending.
+  const due = wakeup ? wakeup.at + (wakeup.delay || Infinity) + WAKEUP_MARGIN_MS : -Infinity;
+
+  if (now < due) {
+    pending.add('ScheduleWakeup');
+  }
+
+  return [...pending];
+}
+
+// Every tool call in a transcript, in order: `{ name, input, at }`.
+function toolUses(text) {
+  const uses = [];
+
+  for (const line of text.split('\n')) {
+    if (!line.includes('"tool_use"')) {
+      continue;
+    }
+
+    let record;
+
+    try {
+      record = JSON.parse(line);
+    } catch {
+      continue;
+    }
+
+    const at = Date.parse(record?.timestamp ?? '');
+    const content = record?.message?.content;
+
+    for (const part of Array.isArray(content) ? content : []) {
+      if (part?.type === 'tool_use' && typeof part.name === 'string') {
+        uses.push({
+          name: part.name,
+          input: part.input,
+          at: Number.isFinite(at) ? at : Date.now(),
+        });
+      }
+    }
+  }
+
+  return uses;
 }
 
 function lastAnswerAsks(text) {
@@ -842,7 +921,7 @@ export function tidy(argv) {
 // A unattended run's log entry: what it closed or failed on, and its summary line. Skips stay
 // out; `herd tidy` shows them on demand.
 export function autoLogLines(text) {
-  const acted = /->\s+(closed|failed|not done)|^stopped:|^tidy --auto:/;
+  const acted = /->\s+(closed|failed|not done)|^stopped:|^tidy --auto:|^skips:/;
 
   return text.split('\n').filter((line) => acted.test(line.trim()));
 }
