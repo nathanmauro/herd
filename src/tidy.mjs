@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { flags, stripHcPrefix } from './backend.mjs';
 import { focusedTab, herdrDo, json, run, terminalDetail } from './backends/herdr.mjs';
 import { deepOf, deepSummary } from './deep.mjs';
@@ -158,20 +158,36 @@ function guardSeesTranscript(session, projects) {
   }
 }
 
-// Names of a process's children; [] when it has none, null when they can't be read.
+// Names of a process's children that can be holding work; [] when it has none, null when they
+// can't be read. Claude Code's own git watcher is left out: it runs for the session's whole life.
 function childrenOf(pid, pgrep = 'pgrep') {
-  try {
-    const out = run(pgrep, ['-l', '-P', String(pid)], 5000);
+  let out;
 
-    return out
-      .split('\n')
-      .filter(Boolean)
-      .map((line) => line.trim().split(/\s+/)[1] ?? '?');
+  try {
+    out = run(pgrep, ['-lf', '-P', String(pid)], 5000);
   } catch (e) {
     // pgrep exits 1 when nothing matched.
     return e.status === 1 ? [] : null;
   }
+
+  return out
+    .split('\n')
+    .map((line) => line.trim().replace(/^\d+\s+/, ''))
+    .filter((command) => command && !isClaudeGitWatcher(command))
+    .map((command) => basename(command.split(/\s+/)[0]) || '?');
 }
+
+// The wrapper Claude Code starts about five seconds after launch, in every session in a git
+// repo: `git fsmonitor--daemon run` tied to the session's stdin so it dies with it. Matched
+// whole, start and end, so any other command (or a changed wrapper) still counts as work.
+const GIT_WATCHER = new RegExp(
+  '^/bin/sh -c exec 3<&0; "\\$@" & watcher=\\$!; \\(read -r _ <&3; kill 0\\) & ' +
+    'stopper=\\$!; wait \\$watcher; kill \\$stopper sh (?:\\S*/)?git ' +
+    '-c protocol\\.ext\\.allow=never .* fsmonitor--daemon run$'
+);
+
+/** Whether a child's command line is Claude Code's git watcher, not work the session holds. */
+export const isClaudeGitWatcher = (command) => GIT_WATCHER.test(command);
 
 // Enough of a transcript's end to find the last user prompt; read a bounded window.
 const PROMPT_BYTES = 8 * 1024 * 1024;

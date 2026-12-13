@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { dropViews, lineOf, rowsOf, summaryOf, withForeground } from '../src/fleet.mjs';
 import { hookOf, lineageMap, protectedLookup } from '../src/hooks.mjs';
-import { heldWorkOf, lastPromptOf, tidyReport } from '../src/tidy.mjs';
+import { heldWorkOf, isClaudeGitWatcher, lastPromptOf, tidyReport } from '../src/tidy.mjs';
 
 const DAY = 24 * 3600 * 1000;
 const NOW = 100 * DAY;
@@ -974,4 +974,58 @@ test('--apply stops when the caller terminal is unknown; plan mode does not', ()
     /^stopped: can't tell which terminal this is \(HC_TERMINAL_ID unset\)/m
   );
   assert.equal(planned.failed, false);
+});
+
+// `pgrep -lf -P <claude pid>` from 2026-12-13: Claude Code's git watcher in every session, a
+// `cockpit-context-guard await` a holder ran for its successor, and caffeinate mid-turn.
+const CHILDREN = new URL('./fixtures/tidy/claude-children-2026-12-13.txt', import.meta.url);
+const [WATCHER, AWAIT, CAFFEINATE] = readFileSync(CHILDREN, 'utf8')
+  .trimEnd()
+  .split('\n')
+  .map((line) => line.replace(/^\d+ /, ''));
+
+test("Claude Code's git watcher is recognised whole, and nothing else is", () => {
+  assert.equal(isClaudeGitWatcher(WATCHER), true);
+  assert.equal(isClaudeGitWatcher(AWAIT), false);
+  assert.equal(isClaudeGitWatcher(CAFFEINATE), false);
+
+  // The same wrapper around any other command, or with anything after it, is work.
+  assert.equal(isClaudeGitWatcher(WATCHER.replace('fsmonitor--daemon run', 'status')), false);
+  assert.equal(isClaudeGitWatcher(`${WATCHER}; sleep 1000`), false);
+  assert.equal(isClaudeGitWatcher(WATCHER.replace('/bin/sh -c exec 3<&0', '/bin/sh -c x')), false);
+  assert.equal(isClaudeGitWatcher('git fsmonitor--daemon run'), false);
+});
+
+test('held work: the 2026-12-13 holders, watcher left out and context-guard await kept', (t) => {
+  const box = scratch(t);
+  const transcript = box.file(
+    's8.jsonl',
+    jsonl({ type: 'user', timestamp: '2026-01-01T00:00:00Z' })
+  );
+  const row = { address: 't8', session: 's8', path: transcript, program: 'claude' };
+  const detail = { foreground: { pid: 42 } };
+  const guard = guardWith(box, { items: [BASH_ITEM], transcript });
+
+  const children = (...lines) => {
+    const listing = box.file(`children-${lines.length}-${lines[0].length}`, lines.join('\n'));
+
+    return {
+      lineage: () => ({ argv: [guard] }),
+      pgrep: box.script('pgrep', `[ "$1 $2 $3" = "-lf -P 42" ] || exit 3\ncat '${listing}'`),
+      projects: box.dir,
+    };
+  };
+
+  // Six of the eleven tabs tidy skipped had only the watcher; they close now.
+  assert.equal(heldWorkOf(row, detail, children(`1196 ${WATCHER}`)), null);
+
+  // The Rex tabs' await is real held work and still holds.
+  assert.equal(
+    heldWorkOf(row, detail, children(`1196 ${WATCHER}`, `3054 ${AWAIT}`)),
+    'processes: zsh'
+  );
+  assert.equal(
+    heldWorkOf(row, detail, children(`1196 ${WATCHER}`, `40774 ${CAFFEINATE}`)),
+    'processes: caffeinate'
+  );
 });
