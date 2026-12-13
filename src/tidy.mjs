@@ -1,6 +1,9 @@
+import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { flags, stripHcPrefix } from './backend.mjs';
 import { focusedTab, herdrDo, json, run, terminalDetail } from './backends/herdr.mjs';
 import { deepOf, deepSummary } from './deep.mjs';
@@ -327,7 +330,7 @@ function numberOption(argv, name, fallback) {
 
 // Checks that cover the whole run; if one fails nothing is closed or put away. Without the
 // lineage map or the caller's own terminal, plan mode still shows the view; --apply stops.
-function stopsOf({ inUse, focus, lineage, self, apply }) {
+function stopsOf({ inUse, focus, lineage, self, apply, auto }) {
   const stops = [];
 
   if (apply && lineage === null) {
@@ -336,7 +339,8 @@ function stopsOf({ inUse, focus, lineage, self, apply }) {
     );
   }
 
-  if (apply && !self) {
+  // An unattended run has no terminal of its own to spare; the protect hook still guards Bosun's.
+  if (apply && !self && !auto) {
     stops.push("can't tell which terminal this is (HC_TERMINAL_ID unset)");
   }
 
@@ -390,19 +394,24 @@ export function tidyReport(argv, io = TIDY_IO) {
   const f = flags(argv);
   const staleDays = numberOption(argv, '--stale-days', 3);
 
-  if (Number.isNaN(staleDays)) {
-    return { text: 'usage: herd tidy [--apply] [--away] [--stale-days N] [--json]', failed: true };
+  const away = f.has('--away');
+  const auto = f.has('--auto');
+  const apply = f.has('--apply') || auto;
+  const named = namedAddresses(argv);
+
+  // Unattended runs close; they never put away, and never take a list someone read back.
+  const autoMisused = auto && (away || f.has('--apply') || named.length > 0);
+
+  if (Number.isNaN(staleDays) || autoMisused) {
+    return { text: TIDY_USAGE, failed: true };
   }
 
-  const away = f.has('--away');
-  const apply = f.has('--apply');
-  const named = namedAddresses(argv);
   const lineage = io.lineage();
   const now = io.now();
   const self = io.self();
   const inUse = io.inUse();
   const focus = io.focus();
-  const stop = stopsOf({ inUse, focus, lineage, self, apply });
+  const stop = stopsOf({ inUse, focus, lineage, self, apply, auto });
   const rows = io.rows(io.window(), io.sessions(), lineage);
   const backend =
     io.backend ??
@@ -422,6 +431,7 @@ export function tidyReport(argv, io = TIDY_IO) {
     now,
     only,
     backend,
+    auto,
   });
 
   if (lineage === null && !apply) {
@@ -449,11 +459,18 @@ export function tidyReport(argv, io = TIDY_IO) {
   return { text: tidyLines(report, { applied: apply, now, backend }).join('\n'), failed };
 }
 
-// Addresses after `herd tidy`, without flags or the --stale-days value.
-function namedAddresses(argv) {
-  const value = argv.indexOf('--stale-days') + 1;
+const TIDY_USAGE =
+  'usage: herd tidy [--apply [ids…]] [--away] [--stale-days N] [--json]\n' +
+  '       herd tidy --auto [--every MINUTES] [--json]';
 
-  return argv.filter((a, i) => !a.startsWith('--') && !(value > 0 && i === value));
+// Flags that take the next argument as their value.
+const VALUED = ['--stale-days', '--every'];
+
+// Addresses after `herd tidy`, without flags or their values.
+function namedAddresses(argv) {
+  const values = new Set(VALUED.map((name) => argv.indexOf(name) + 1).filter((i) => i > 0));
+
+  return argv.filter((a, i) => !a.startsWith('--') && !values.has(i));
 }
 
 /**
@@ -508,6 +525,10 @@ function recheck(step, planned, io, lineage) {
 }
 
 export function tidy(argv) {
+  if (argv.includes('--every')) {
+    return tidyEvery(argv);
+  }
+
   const { text, failed } = tidyReport(argv);
 
   if (failed) {
@@ -515,4 +536,50 @@ export function tidy(argv) {
   }
 
   return text;
+}
+
+// A unattended run's log entry: what it closed or failed on, and its summary line. Skips stay
+// out; `herd tidy` shows them on demand.
+export function autoLogLines(text) {
+  const acted = /->\s+(closed|failed|not done)|^stopped:|^tidy --auto:/;
+
+  return text.split('\n').filter((line) => acted.test(line.trim()));
+}
+
+/**
+ * `herd tidy --auto --every N`: an unattended run every N minutes, each in a fresh process so a
+ * changed hook config or a crash in one run never carries into the next. Runs until killed;
+ * meant to be served by launchd (cockpit-svc), not a session's shell.
+ */
+async function tidyEvery(argv) {
+  const minutes = numberOption(argv, '--every', NaN);
+
+  if (!argv.includes('--auto') || Number.isNaN(minutes) || argv.includes('--json')) {
+    process.exitCode = 2;
+
+    return TIDY_USAGE;
+  }
+
+  const once = argv.filter((a, i) => a !== '--every' && argv[i - 1] !== '--every');
+  const herd = fileURLToPath(new URL('./herd.mjs', import.meta.url));
+
+  for (;;) {
+    const run = spawnSync(process.execPath, [herd, '--backend', 'herdr', 'tidy', ...once], {
+      encoding: 'utf8',
+      timeout: 5 * 60 * 1000,
+    });
+    const stamp = new Date().toISOString();
+    const lines = autoLogLines(run.stdout ?? '');
+    const trouble = run.error?.message ?? run.stderr?.trim();
+
+    for (const line of lines.length ? lines : ['tidy --auto: printed no summary']) {
+      process.stdout.write(`${stamp} ${line}\n`);
+    }
+
+    if (trouble) {
+      process.stdout.write(`${stamp} stderr: ${trouble.split('\n').join(' | ')}\n`);
+    }
+
+    await delay(minutes * 60 * 1000);
+  }
 }

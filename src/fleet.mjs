@@ -381,6 +381,7 @@ const step = (command, args, rows) => ({
 export function tidyPlan(rows, options = {}) {
   const { lineage = null, away = false, self = null, inUse = null, stop = [] } = options;
   const { staleDays = 3, now = Date.now(), only = null, backend = 'herdr' } = options;
+  const { auto = false, autoMax = AUTO_MAX } = options;
   const herdCmd = backend && backend !== 'herdr' ? `herd --backend ${backend}` : 'herd';
 
   const candidates = rows.filter((r) => r.superseded && isAgent(r) && !isExited(r));
@@ -388,7 +389,7 @@ export function tidyPlan(rows, options = {}) {
   const passing = [];
 
   for (const row of candidates) {
-    const why = tidyRefusal(row, { stop, now });
+    const why = tidyRefusal(row, { stop, now }) ?? (auto ? autoRefusal(row) : null);
 
     if (why) {
       verdicts.set(row.address, { action: 'skip', why });
@@ -401,7 +402,8 @@ export function tidyPlan(rows, options = {}) {
     }
   }
 
-  const gated = away ? sharedTabsHeld(rows, passing, verdicts) : passing;
+  const allowed = auto ? withinRunLimit(passing, autoMax, verdicts) : passing;
+  const gated = away ? sharedTabsHeld(rows, allowed, verdicts) : allowed;
   const addresses = gated.map((r) => r.address);
   // Away hides a tab too, so a working or needs-you predecessor stays in sight either way.
   const plan = away
@@ -425,6 +427,7 @@ export function tidyPlan(rows, options = {}) {
 
   return {
     mode: away ? 'away' : 'close',
+    auto,
     staleDays,
     stopped: stop,
     notActed: notActedOf(only, verdicts),
@@ -440,6 +443,46 @@ export function tidyPlan(rows, options = {}) {
 const ACTS = new Set(['close', 'away']);
 
 const DONE = new Set(['closed', 'put away']);
+
+/** The most sessions one unattended run closes; the rest wait for the next run. */
+export const AUTO_MAX = 8;
+
+// Lineage states whose session has handed over: frozen, or holding work its successor waits on
+// (heldRefusal still checks that work ended). `tip` and `pending_ack` haven't handed over yet.
+const HANDED_OVER = new Set(['frozen', 'holding']);
+
+/**
+ * Why an unattended run (`herd tidy --auto`) leaves a candidate that passed every other check:
+ * it closes only predecessors the lineage hook confirms have handed over to a newer generation.
+ */
+function autoRefusal(row) {
+  if (!row.lineage) {
+    return 'old by name only; unattended runs close only lineage-confirmed predecessors';
+  }
+
+  if (!HANDED_OVER.has(row.lineage.state)) {
+    const state = row.lineage.state ?? 'unknown';
+
+    return `lineage state ${state}; unattended runs close only frozen or holding predecessors`;
+  }
+
+  return null;
+}
+
+// Oldest generations first, so a chain sheds its oldest tabs when a run hits the limit.
+function withinRunLimit(passing, max, verdicts) {
+  const byAge = [...passing].sort((a, b) => a.lineage.generation - b.lineage.generation);
+  const kept = byAge.slice(0, max);
+
+  for (const row of byAge.slice(max)) {
+    verdicts.set(row.address, {
+      action: 'skip',
+      why: `over this run's limit of ${max}; the next run takes it`,
+    });
+  }
+
+  return passing.filter((row) => kept.includes(row));
+}
 
 /** A prompt this recent means the user may still be reading or typing there. */
 export const RECENT_PROMPT_MS = 15 * 60 * 1000;
@@ -898,8 +941,9 @@ function summaryLine(report, applied, backend = 'herdr') {
     const changed = c.changed ? `, changed ${c.changed}` : '';
     const rest = `${changed}, skipped ${c.skipped}${already}${unnamed}`;
     const did = `${verb} ${c.done}, failed ${c.failed}${rest}`;
+    const who = report.auto ? 'tidy --auto' : 'tidy';
 
-    return `tidy: ${did} (${scope}); ${tail}.`;
+    return `${who}: ${did} (${scope}); ${tail}.`;
   }
 
   const herdCmd = backend && backend !== 'herdr' ? `herd --backend ${backend}` : 'herd';

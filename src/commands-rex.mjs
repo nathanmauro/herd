@@ -745,7 +745,7 @@ function rexFocus(argv, io) {
  * and `--apply` refuses. A clean plan run exits 0 unless the protect hook failed or usage was bad.
  */
 async function rexTidy(argv, shared, io) {
-  if (argv.includes('--apply')) {
+  if (argv.includes('--apply') || argv.includes('--auto')) {
     throw new Unsupported('tidy --apply', 'rex', PERMANENT_REX_FOCUS_WHY);
   }
 

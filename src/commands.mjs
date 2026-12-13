@@ -192,7 +192,7 @@ function resolveCommand(selected, name) {
 const MANAGEMENT_FLAGS = new Map([
   ['close', ['--dry', '--working']],
   ['away', ['--dry']],
-  ['tidy', ['--apply', '--away', '--json', '--stale-days']],
+  ['tidy', ['--apply', '--auto', '--away', '--json', '--stale-days', '--every']],
   ['restore', ['--apply', '--from', '--force']],
   ['snapshot', ['--json', '--force']],
 ]);
@@ -215,7 +215,7 @@ function validateManagementArgs(name, argv) {
       throw new Refusal(`herd ${name}: unknown or repeated option ${arg}`, 2);
     }
 
-    if (arg === '--from' || arg === '--stale-days') {
+    if (['--from', '--stale-days', '--every'].includes(arg)) {
       const value = argv[index + 1];
 
       if (!value || value.startsWith('-')) {

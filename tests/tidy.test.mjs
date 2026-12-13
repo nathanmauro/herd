@@ -5,7 +5,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { dropViews, lineOf, rowsOf, summaryOf, withForeground } from '../src/fleet.mjs';
 import { hookOf, lineageMap, protectedLookup } from '../src/hooks.mjs';
-import { heldWorkOf, isClaudeGitWatcher, lastPromptOf, tidyReport } from '../src/tidy.mjs';
+import {
+  autoLogLines,
+  heldWorkOf,
+  isClaudeGitWatcher,
+  lastPromptOf,
+  tidyReport,
+} from '../src/tidy.mjs';
 
 const DAY = 24 * 3600 * 1000;
 const NOW = 100 * DAY;
@@ -1005,7 +1011,6 @@ test('held work: the 2026-12-13 holders, watcher left out and context-guard awai
   const row = { address: 't8', session: 's8', path: transcript, program: 'claude' };
   const detail = { foreground: { pid: 42 } };
   const guard = guardWith(box, { items: [BASH_ITEM], transcript });
-
   const children = (...lines) => {
     const listing = box.file(`children-${lines.length}-${lines[0].length}`, lines.join('\n'));
 
@@ -1028,4 +1033,112 @@ test('held work: the 2026-12-13 holders, watcher left out and context-guard awai
     heldWorkOf(row, detail, children(`1196 ${WATCHER}`, `40774 ${CAFFEINATE}`)),
     'processes: caffeinate'
   );
+});
+
+test('--auto closes lineage-confirmed predecessors that pass, with no terminal of its own', () => {
+  const { io, calls } = fake({ self: null });
+  const report = tidyJson(['--auto'], io);
+
+  assert.equal(report.applied, true);
+  assert.deepEqual(report.stopped, []);
+  assert.deepEqual(
+    calls.map(([, args]) => args.id).sort(),
+    ['tb1', 'tb2', 'tb6', 'tb8']
+  );
+
+  // Old by name only stays for a person to read back.
+  const [legacy] = report.legacy;
+
+  assert.equal(legacy.address, 't11');
+  assert.equal(legacy.action, 'skip');
+  assert.match(legacy.why, /^old by name only/);
+
+  // Working and holding-live-work predecessors are left as in any tidy.
+  assert.equal(verdicts(report).t4, 'skip');
+});
+
+test('--auto leaves predecessors that have not handed over yet', () => {
+  const lineage = {
+    ...MAP,
+    t1: record('s1', 'L-box', 1, 'pending_ack'),
+    t6: record('s6', 'L-guard', 1, 'tip'),
+  };
+  const { io, calls } = fake({ lineage });
+  const report = tidyJson(['--auto'], io);
+  const entry = (address) =>
+    report.chains.flatMap((c) => c.predecessors).find((e) => e.address === address);
+
+  assert.match(entry('t1').why, /^lineage state pending_ack; unattended runs close only/);
+  assert.match(entry('t6').why, /^lineage state tip; unattended runs close only/);
+  assert.deepEqual(calls.map(([, args]) => args.id).sort(), ['tb2', 'tb8']);
+});
+
+test('--auto still skips held work, recent prompts, pins and the tab on screen', () => {
+  const { io, calls } = fake({
+    held: { t8: 'processes: zsh' },
+    prompts: { t2: { at: NOW - 60000, known: true } },
+    details: { t1: { labels: { 'herdr.pinned': true }, foreground: { pid: 1 } } },
+    focus: { ok: true, tab: 'tb6' },
+  });
+
+  tidyJson(['--auto'], io);
+
+  assert.deepEqual(calls, []);
+});
+
+test('--auto stops on any whole-run check, as --apply does', () => {
+  const broken = fake({ inUse: { ok: false, why: 'bosun down' } });
+  const unmapped = fake({ lineage: null });
+
+  assert.equal(tidyReport(['--auto'], broken.io).failed, true);
+  assert.equal(tidyReport(['--auto'], unmapped.io).failed, true);
+  assert.deepEqual([...broken.calls, ...unmapped.calls], []);
+});
+
+test('--auto closes at most its limit, oldest generations first', () => {
+  const tabs = [];
+  const sessions = [];
+  const lineage = {};
+
+  for (let g = 1; g <= 11; g += 1) {
+    tabs.push(tab(`tb${g}`, 'BIG: chain', terminal(`t${g}`, g === 11 ? 'working' : 'done')));
+    sessions.push(session(`t${g}`, `s${g}`));
+    lineage[`t${g}`] = record(`s${g}`, 'L-big', g, g === 11 ? 'tip' : 'frozen');
+  }
+
+  const app = { spaces: [{ id: 'sp', name: 'big', tabs }] };
+  const { io, calls } = fake({ app, feed: { sessions }, lineage });
+  const report = tidyJson(['--auto'], io);
+  const skipped = report.chains[0].predecessors.filter((e) => e.action === 'skip');
+
+  assert.deepEqual(
+    calls.map(([, args]) => args.id),
+    ['tb1', 'tb2', 'tb3', 'tb4', 'tb5', 'tb6', 'tb7', 'tb8']
+  );
+  assert.deepEqual(skipped.map((e) => e.address).sort(), ['t10', 't9']);
+  assert.match(skipped[0].why, /over this run's limit of 8/);
+});
+
+test('--auto takes no addresses and never puts away', () => {
+  const { io, calls } = fake();
+
+  for (const argv of [['--auto', 't1'], ['--auto', '--away'], ['--auto', '--apply']]) {
+    const { text, failed } = tidyReport(argv, io);
+
+    assert.equal(failed, true);
+    assert.match(text, /^usage: herd tidy/);
+  }
+
+  assert.deepEqual(calls, []);
+});
+
+test('the unattended log keeps what closed or failed and the summary, not skips', () => {
+  const { io } = fake({ failing: ['tb2'] });
+  const { text } = tidyReport(['--auto'], io);
+  const lines = autoLogLines(text);
+
+  assert.ok(lines.some((l) => /t1 .*->\s+closed/.test(l)));
+  assert.ok(lines.some((l) => /t2 .*->\s+failed/.test(l)));
+  assert.ok(!lines.some((l) => /skip:/.test(l)));
+  assert.match(lines.at(-1), /^tidy --auto: closed 3, failed 1/);
 });
