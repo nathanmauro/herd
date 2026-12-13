@@ -1532,3 +1532,28 @@ test('the hourly count reads the close log', (t) => {
   assert.equal(closedSince(NOW - 3600000, log), 1);
   assert.equal(closedSince(NOW, join(box.dir, 'none.jsonl')), 0);
 });
+
+// 2026-12-13, compaction trial: sessions stop rotating, so one long-lived session finishes many
+// things. Each new answer past the cursor makes it unread again until that one is seen.
+test('a long-lived session turns unread at every new answer and read once each is seen', (t) => {
+  const { turn, transcript, book } = cursorBox(t);
+  const rows = [turn(90, 'a1')];
+  const look = (turns, seen, minute) =>
+    readStateOf({ address: 't7', session: 's7', path: transcript(...rows) }, mark(turns, seen), {
+      book: book(),
+      now: NOW + minute * 60000,
+      idleMs: 1,
+    }).read;
+
+  for (let n = 1; n <= 4; n += 1) {
+    rows.push(turn(90 - n * 10, `answer-${n}`));
+
+    // Finished, not yet looked at: unread, and herd notes the turn.
+    assert.equal(look(n, n - 1, n * 10), false, `turn ${n} unseen`);
+
+    // Opened afterwards with the Mac in use: read up to this answer.
+    assert.equal(look(n, n, n * 10 + 1), true, `turn ${n} seen`);
+  }
+
+  assert.equal(book().cursors.get('s7').turn, 'answer-4');
+});
