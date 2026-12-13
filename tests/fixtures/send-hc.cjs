@@ -21,6 +21,12 @@ if (command === 'append') {
     const argv = ['/bin/zsh', '-lic', 'x', '/bin/zsh', 'claude', '--model', 'm', 'first task'];
 
     console.log(JSON.stringify({ address: 't7', state: 'live', argv, foreground: shell }));
+  } else if (MODE === 'picker' || MODE === 'picker-race') {
+    // The picker closes when the test creates FREE; picker-race reopens it before the send.
+    const open = MODE === 'picker' && !fs.existsSync(process.env.FREE);
+    const status = open ? { state: 'blocked', kind: 'question' } : { state: 'idle' };
+
+    console.log(JSON.stringify({ address: 't7', state: 'live', foreground, status }));
   } else {
     console.log(JSON.stringify({ address: 't7', foreground }));
   }
@@ -54,6 +60,11 @@ if (command === 'append') {
 } else {
   fs.appendFileSync(LOG, JSON.stringify([command, ...args]) + '\n');
 
+  // The envelope's sender: hc reads it from the calling pane's HC_TERMINAL_ID.
+  if (process.env.FROM_LOG) {
+    fs.appendFileSync(process.env.FROM_LOG, `${process.env.HC_TERMINAL_ID ?? ''}\n`);
+  }
+
   if (command === 'keys') {
     process.exit(0);
   }
@@ -63,7 +74,9 @@ if (command === 'append') {
   }
 
   // hc's own refusal when the target shows a dialog: nothing typed unless --force.
-  if (MODE === 'blocked' && !args.includes('--force')) {
+  const picker = MODE === 'picker-race' || (MODE === 'picker' && !fs.existsSync(process.env.FREE));
+
+  if ((MODE === 'blocked' || picker) && !args.includes('--force')) {
     const error = {
       hint: 'typing would answer its dialog; read its screen first (hc read t7), or --force',
       kind: 'blocked',
@@ -74,7 +87,7 @@ if (command === 'append') {
     process.exit(1);
   }
 
-  if (MODE === 'blocked') {
+  if (MODE === 'blocked' || MODE === 'picker') {
     fs.appendFileSync(TRANSCRIPT, ROW);
   }
 

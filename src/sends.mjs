@@ -7,6 +7,7 @@ import * as rexMod from './backends/rex.mjs';
 import { liveClaudeSessions } from './liveness.mjs';
 import { PENDING, ack, sends, stateDir, textOfSend, verifyPending } from './outbox.mjs';
 import { backfill } from './backfill.mjs';
+import { drainCommand, ensureDrainer, heldSends } from './held.mjs';
 import { rexSend } from './send-rex.mjs';
 import { send } from './send.mjs';
 
@@ -182,6 +183,11 @@ export function ambientVerify(run) {
 
     const all = sends();
 
+    // A held send whose drainer died (a reboot, a kill) gets a new one here.
+    if (heldSends(all).length) {
+      ensureDrainer();
+    }
+
     if (!all.some((s) => PENDING.has(s.state))) {
       return;
     }
@@ -266,6 +272,10 @@ export async function sendsCommand(argv, run) {
     return missing.length ? `no such send: ${missing.join(' ')}` : `acked ${ids.length}`;
   }
 
+  if (argv.includes('--deliver-held')) {
+    return drainCommand(argv, run);
+  }
+
   if (argv.includes('--backfill')) {
     return backfillCommand(argv.filter((a) => a !== '--backfill'));
   }
@@ -292,6 +302,11 @@ export async function sendsCommand(argv, run) {
 
   // A problem stays listed until acked; the window only trims the plain listing.
   const logged = sends();
+
+  if (heldSends(logged).length) {
+    ensureDrainer();
+  }
+
   let rows = logged
     .filter((s) => all || problems || now - Date.parse(s.at) < WINDOW_MS)
     .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));

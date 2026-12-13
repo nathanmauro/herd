@@ -7,6 +7,8 @@
 //   accepted  found as a user turn in the target's transcript
 //   failed    never delivered: refused before typing, or typed into a shell
 //   lost      no receipt anywhere after the timeout
+//   held      refused before typing because the target had a dialog open (a picker, a
+//             permission prompt); the drainer types it once the dialog closes (held.mjs)
 //
 // A later receipt upgrades failed or lost to accepted; nothing ever moves an accepted send.
 import { createHash, randomBytes } from 'node:crypto';
@@ -31,7 +33,7 @@ import {
   readTail,
 } from './transcripts/transcript.mjs';
 
-export const STATES = ['sent', 'queued', 'accepted', 'failed', 'lost'];
+export const STATES = ['sent', 'queued', 'accepted', 'failed', 'lost', 'held'];
 export const PENDING = new Set(['sent', 'queued']);
 
 // A Claude prompt typed while idle lands in seconds; one queued mid-turn lands at the next tool
@@ -708,11 +710,13 @@ export function verifyPending({
   recheckMs = DAY_MS,
 } = {}) {
   const changed = [];
+  // A held send has typed nothing yet: only the drainer moves it, never a transcript scan.
   const due = all.filter(
     (send) =>
       PENDING.has(send.state) ||
       (recheck &&
         !send.refused &&
+        send.state !== 'held' &&
         now - Date.parse(send.at) < recheckMs &&
         send.state !== 'accepted')
   );
@@ -798,15 +802,16 @@ function judge(send, { probe, now, indexFor, used, all = [] }) {
     return { state: 'failed', evidence: 'its text file is missing' };
   }
 
-  const age = now - Date.parse(send.at);
+  // A held send's clock starts when the drainer typed it, not when it was first refused.
+  const typedAt = Date.parse(send.deliveredAt ?? send.at);
+  const age = now - typedAt;
 
   // A failed or lost send being looked at again: only a late turn anywhere changes it, and only
   // within a day of the send. A later turn with the same words is a new message, not this one.
   if (!PENDING.has(send.state)) {
     const { from, options } = globalOptions(send, all);
-    const sentAt = Date.parse(send.at);
-    const until = sentAt + LATE_MS;
-    const found = receiptAnywhere(text, sentAt, indexFor(), used, from, { ...options, until });
+    const until = typedAt + LATE_MS;
+    const found = receiptAnywhere(text, typedAt, indexFor(), used, from, { ...options, until });
 
     return found?.kind === 'accepted'
       ? {
@@ -849,7 +854,7 @@ function judge(send, { probe, now, indexFor, used, all = [] }) {
   }
 
   const { from, options } = globalOptions(send, all, pane);
-  const anywhere = receiptAnywhere(text, Date.parse(send.at), indexFor(), used, from, options);
+  const anywhere = receiptAnywhere(text, typedAt, indexFor(), used, from, options);
 
   if (anywhere?.kind === 'accepted') {
     return {

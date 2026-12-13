@@ -86,11 +86,16 @@ function fixture(t, mode, program = 'claude', flags = []) {
     TRANSCRIPT: path,
     PROGRAM: program,
     SESSION: id,
+    FREE: join(dir, 'free'),
+    FROM_LOG: join(dir, 'from'),
+    HERD_HELD_SPAWN: '0',
   };
   const result = spawnSync(herd, ['send', ...flags, 't7', text], { env, encoding: 'utf8' });
 
   assert.ifError(result.error);
   result.home = dir;
+  result.env = env;
+  result.log = log;
 
   if (mode === 'teammate-lead') {
     return { ...result, calls: readFileSync(log, 'utf8').trim().split('\n').map(JSON.parse) };
@@ -228,15 +233,98 @@ test('every send is logged with its text before hc types it, then its verdict', 
   assert.equal(body, text);
 });
 
-test('a send hc refuses as blocked fails at once and tells the sender', (t) => {
+// Replays s261127T221014-9004 and s261201T212509-9aa8 (logged `sent`, called lost ten minutes
+// later) and s261213T145455-73f5 (logged failed; the sender never retried): a dialog is open,
+// so nothing is typed and the send is held for the drainer.
+test('a send hc refuses as blocked is held, not failed, and tells the sender', (t) => {
   const result = fixture(t, 'blocked');
   const rows = outbox(result);
 
-  assert.match(result.stdout, /refused: t7: hc refused, blocked: t7 is blocked \(question\)/);
+  assert.match(result.stdout, /held: t7 has a dialog open \(blocked: t7 is blocked \(question\)\)/);
   assert.match(result.stdout, /nothing was typed/);
-  assert.equal(result.status, 1);
-  assert.equal(rows.at(-1).state, 'failed');
-  assert.equal(rows.at(-1).refused, true);
+  assert.match(result.stdout, /Do not resend/);
+  assert.equal(result.status, 0);
+  assert.equal(rows.at(-1).state, 'held');
+  assert.equal(rows.at(-1).refused, undefined);
+});
+
+const herdIn = (result, argv, extra = {}) =>
+  spawnSync(herd, argv, { env: { ...result.env, ...extra }, encoding: 'utf8' });
+
+const callsOf = (result) => readFileSync(result.log, 'utf8').trim().split('\n').map(JSON.parse);
+
+// Replays 2026-12-13: nine worker sends to the Bosun brain (t3ky) hit its open picker within
+// minutes; one carried a question for Nathan and was lost. Held, then typed once it closed.
+test('a held send is typed once the picker closes, as its sender, and judged as usual', (t) => {
+  const result = fixture(t, 'picker');
+  const held = outbox(result).at(-1);
+
+  assert.equal(held.state, 'held');
+  assert.match(result.stdout, /held: t7/);
+
+  // Still open: the drainer looks, types nothing, and the send stays held.
+  const waiting = herdIn(result, ['sends', '--deliver-held', '--once']);
+
+  assert.match(waiting.stdout, new RegExp(`${held.id}  waiting  t7`));
+  assert.equal(callsOf(result).filter((c) => c[0] === 'send').length, 1);
+  assert.equal(outbox(result).at(-1).state, 'held');
+
+  // The picker closes; the drainer runs from another pane (t50) but types as the sender (t99).
+  writeFileSync(result.env.FREE, '');
+
+  const freed = herdIn(result, ['sends', '--deliver-held', '--once'], { HC_TERMINAL_ID: 't50' });
+  const rows = outbox(result);
+  const sendCalls = callsOf(result).filter((c) => c[0] === 'send');
+
+  assert.match(freed.stdout, new RegExp(`${held.id}  delivered  t7`));
+  assert.equal(sendCalls.length, 2);
+  assert.ok(sendCalls.every((c) => !c.includes('--force')));
+  assert.deepEqual(sendCalls.at(-1).slice(-2), ['t7', text]);
+  assert.equal(readFileSync(result.env.FROM_LOG, 'utf8').trim().split('\n').at(-1), 't99');
+  assert.equal(rows.filter((r) => r.event === 'send').length, 1);
+  assert.equal(rows.at(-1).id, held.id);
+  assert.equal(rows.at(-1).state, 'accepted');
+  assert.ok(rows.at(-1).deliveredAt);
+
+  // Nothing is left held, and the verdict shows where senders look.
+  assert.match(herdIn(result, ['sends', '--deliver-held', '--once']).stdout, /nothing held/);
+  assert.match(herdIn(result, ['sends']).stdout, new RegExp(`${held.id}  accepted`));
+});
+
+test('the same words to the same held target are held once', (t) => {
+  const result = fixture(t, 'picker');
+  const again = herdIn(result, ['send', 't7', text]);
+  const rows = outbox(result);
+
+  assert.match(again.stdout, /already holds this message as s/);
+  assert.equal(again.status, 0);
+  assert.equal(rows.filter((r) => r.event === 'send').length, 1);
+  assert.equal(callsOf(result).filter((c) => c[0] === 'send').length, 1);
+});
+
+// The picker reopens between the drainer's look and its send: hc refuses again, nothing is
+// typed, and the send stays held for the next pass.
+test('a picker that reopens before the send keeps it held', (t) => {
+  const result = fixture(t, 'picker-race');
+  const drained = herdIn(result, ['sends', '--deliver-held', '--once']);
+  const rows = outbox(result);
+
+  assert.match(drained.stdout, /waiting  t7/);
+  assert.equal(callsOf(result).filter((c) => c[0] === 'send').length, 2);
+  assert.equal(rows.at(-1).state, 'held');
+  assert.equal(rows.filter((r) => r.event === 'state' && r.state === 'held').length, 1);
+});
+
+test('a send held past its limit fails, still with nothing typed', (t) => {
+  const result = fixture(t, 'picker');
+  const drained = herdIn(result, ['sends', '--deliver-held', '--once'], { HERD_HELD_MAX_MS: '0' });
+  const last = outbox(result).at(-1);
+
+  assert.match(drained.stdout, /expired  t7/);
+  assert.equal(last.state, 'failed');
+  assert.equal(last.refused, true);
+  assert.match(last.evidence, /never closed its dialog; nothing was typed/);
+  assert.equal(callsOf(result).filter((c) => c[0] === 'send').length, 1);
 });
 
 test('--force passes through to hc, which types into the dialog', (t) => {

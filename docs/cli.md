@@ -75,7 +75,10 @@ herd --backend herdr send --expect-session "$session" "$address" -- "$message"
 
 `herd sends --unconfirmed` follows deliveries on Rex and Herdr. `sent` means transport
 was attempted, `queued` means input is waiting and `accepted` means a matching intake was
-observed. A timeout can leave a delivery uncertain. Check the conversation before choosing
+observed. `held` means a Herdr target had a dialog open, such as a question picker: nothing
+was typed, and a background drainer types the message once the dialog closes (it fails after
+24 hours). Never resend a held message. A timeout can leave a delivery uncertain. Check the
+conversation before choosing
 `herd resend <send-id>`. T3 checks the thread directly and keeps no entry in this log.
 
 ## Cleanup

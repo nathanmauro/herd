@@ -12,7 +12,8 @@ import {
   sessionOf,
   transcriptOf,
 } from './transcripts/transcript.mjs';
-import { mark as markSend, receiptIn, record, untypedBy } from './outbox.mjs';
+import { hashOf, mark as markSend, receiptIn, record, sends, untypedBy } from './outbox.mjs';
+import { ensureDrainer } from './held.mjs';
 import { relaunchEnv, relaunchFlags } from './snapshot.mjs';
 
 const RECEIPT_MS = 2500;
@@ -343,7 +344,7 @@ export function inputShows(lines, text) {
 
 // Claude Code's agent view can leave the input addressed to a teammate or unnamed background agent:
 // a paste goes to that worker's queue, not the lead/main session.
-function composerAgentTarget(address, run) {
+export function composerAgentTarget(address, run) {
   const screen = JSON.parse(run('hc', ['read', '--json', '--lines', '0', '--', address], 2000));
 
   return composerAgentOf(screen.text.split(/\r?\n/));
@@ -522,7 +523,7 @@ export function resumeOnScreen(lines) {
 // A pane whose agent has exited shows a bare shell: anything typed there is a shell command, and
 // hc's <hc from=…> envelope makes zsh throw "parse error". Null when an agent (or something
 // other than a shell) is in front.
-function agentAbsent(address, detail, run) {
+export function agentAbsent(address, detail, run) {
   // A terminal whose program ended normally is finished, not handed to a shell.
   const ended = detail?.state && detail.state !== 'live';
   const shell = ended ? 'finished terminal' : shellOf(detail);
@@ -558,7 +559,7 @@ function resumeArgv(detail, resume) {
   return env.length ? ['env', ...env, ...argv] : argv;
 }
 
-function refusedText(address, absent) {
+export function refusedText(address, absent) {
   const last = absent.resume
     ? `Its agent left: ${absent.resume.line}. Run herd send --resume ${address} <text> to ` +
       'relaunch it (a new tab beside it) with this message as its first prompt.'
@@ -791,8 +792,42 @@ export async function send(argv, run) {
     }
   }
 
+  // The same words already wait on this target's dialog: one delivery, not two.
+  const twin = heldTwin(fields);
+
+  if (twin) {
+    ensureDrainer();
+
+    return (
+      `held: ${address} already holds this message as ${twin.id}, waiting for its dialog to ` +
+      'close; nothing new was logged.'
+    );
+  }
+
   // Written before anything is typed: a crash from here on still leaves a send to verify.
   const id = record(fields);
+  const result = await deliver(id, { address, text, fields, session, mark, force, run });
+
+  if (result.held) {
+    ensureDrainer();
+
+    return (
+      `held: ${address} has a dialog open (${result.why}); nothing was typed. Logged as ${id}: ` +
+      'herd types it once the dialog closes, and herd sends --unconfirmed shows its verdict. ' +
+      'Do not resend.'
+    );
+  }
+
+  return result.message;
+}
+
+// Types a recorded send and logs the verdict. `held` comes back instead when hc refused because
+// the target shows a dialog: `send` keeps it for the drainer, and the drainer leaves it held.
+// `extra` rides on every state row, so a released held send carries its fresh bookmark.
+export async function deliver(
+  id,
+  { address, text, fields, session, mark, force, run, extra = {} }
+) {
   const since = Date.now();
   let raw;
   let problem;
@@ -806,15 +841,25 @@ export async function send(argv, run) {
     problem = transportError(e);
   }
 
-  // hc refused before typing (a dialog is open, no such terminal) or never ran: tell the sender
-  // now, instead of leaving a send that turns `lost` ten minutes later and gets resent.
+  const dialog = problem ? dialogOf(problem) : null;
+
+  if (dialog) {
+    if (!extra.deliveredAt) {
+      markSend(id, 'held', `hc refused, ${dialog}; nothing was typed`);
+    }
+
+    return { held: true, why: dialog };
+  }
+
+  // hc refused before typing (no such terminal) or never ran: tell the sender now, instead of
+  // leaving a send that turns `lost` ten minutes later and gets resent.
   const untyped = problem ? untypedBy(problem) : null;
 
   if (untyped) {
-    markSend(id, 'failed', untyped, { refused: true });
+    markSend(id, 'failed', untyped, { ...extra, refused: true });
     process.exitCode = 1;
 
-    return `refused: ${address}: ${untyped} [${id}]`;
+    return { message: `refused: ${address}: ${untyped} [${id}]` };
   }
 
   let observed = '';
@@ -824,9 +869,11 @@ export async function send(argv, run) {
     seen = await sawReceipt(mark, session?.program, text, since);
 
     if (seen?.kind === 'accepted' && localSession(address, hcGet(address))?.id === session.id) {
-      markSend(id, 'accepted', 'matching new user turn', { receipt: seen.key });
+      markSend(id, 'accepted', 'matching new user turn', { ...extra, receipt: seen.key });
 
-      return `accepted by ${address}: matching new user turn${problem ? ' (' + problem + ')' : ''} [${id}]`;
+      const note = problem ? ` (${problem})` : '';
+
+      return { message: `accepted by ${address}: matching new user turn${note} [${id}]` };
     }
 
     if (session?.program === 'claude' && showsInput(address, text, run)) {
@@ -854,10 +901,13 @@ export async function send(argv, run) {
     (fields.busy && 'target was mid-turn');
 
   if (queuedBy) {
-    markSend(id, 'queued', queuedBy, seen?.kind === 'queued' ? { queuedOn: seen.key } : {});
+    const on = seen?.kind === 'queued' ? { queuedOn: seen.key } : {};
+
+    markSend(id, 'queued', queuedBy, { ...extra, ...on });
     observed = [observed, `queued (${queuedBy})`].filter(Boolean).join(', ');
-  } else if (problem) {
-    markSend(id, 'sent', problem);
+  } else if (problem || extra.deliveredAt) {
+    // A released held send leaves `held` here even when hc said nothing: it is typed now.
+    markSend(id, 'sent', problem ?? 'typed after its dialog closed', extra);
   }
 
   if (problem) {
@@ -868,8 +918,34 @@ export async function send(argv, run) {
     .filter(Boolean)
     .join(', ');
 
-  return (
-    `${address}: ${evidence}; acceptance unconfirmed. Logged as ${id}: herd sends --unconfirmed ` +
-    'shows its verdict. Check before retrying.'
-  );
+  return {
+    message:
+      `${address}: ${evidence}; acceptance unconfirmed. Logged as ${id}: herd sends ` +
+      '--unconfirmed shows its verdict. Check before retrying.',
+  };
+}
+
+// hc's refusal for a target showing a dialog ('blocked (question)'), or null for any other
+// problem. Typing would answer the dialog, so the send waits for it instead.
+export function dialogOf(problem) {
+  const last = String(problem ?? '')
+    .trim()
+    .split('\n')
+    .at(-1)
+    .trim();
+
+  try {
+    const error = JSON.parse(last)?.error;
+
+    return error?.kind === 'blocked' ? `blocked: ${error.message ?? 'a dialog is open'}` : null;
+  } catch {
+    return null;
+  }
+}
+
+// A held send with the same text for the same target: the earlier one will deliver it.
+function heldTwin(fields) {
+  const sha = hashOf(fields.text);
+
+  return sends().find((s) => s.state === 'held' && s.target === fields.target && s.sha === sha);
 }
