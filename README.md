@@ -25,26 +25,25 @@ T3 Code
 
 ## Take it for a spin
 
-With **Node.js 22+** and Git, the fastest way to try Herd is to run the source.
+With **Node.js 22+**, try [Herd on npm](https://www.npmjs.com/package/@nathanmauro/herd)
+without a global install.
 
 ```sh
-git clone https://github.com/nathanmauro/herd.git
-cd herd
-node src/herd.mjs demo
+npx @nathanmauro/herd@0.1.0 demo
 ```
 
-The demo runs offline. All five sessions are fictional. It reads no session data or configuration.
-There are no npm dependencies.
+Once downloaded, the demo runs offline. Its five sessions are fictional. Herd reads no session
+data or configuration in demo mode and has no npm dependencies.
 
-For a project-local executable, install directly from GitHub in the project that will use it.
+To keep Herd in a project, run these commands from the project directory.
 
 ```sh
-npm install https://github.com/nathanmauro/herd/archive/refs/heads/main.tar.gz
+npm install --save-dev @nathanmauro/herd
 ./node_modules/.bin/herd demo
 ```
 
 The examples below use `herd` for brevity. If you already have a command by that name,
-keep using the explicit path to try this version alongside it.
+use `./node_modules/.bin/herd` explicitly. From a source checkout, use `node src/herd.mjs`.
 
 ## Start with the tools you use
 
