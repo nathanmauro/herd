@@ -18,7 +18,7 @@ import {
   tidyPlan,
   withOutcomes,
 } from './fleet.mjs';
-import { GUARD_CLIS, bosunLookup, guardCli, lineageMap } from './guard.mjs';
+import { hookJson, lineageHook, lineageMap, protectedLookup } from './hooks.mjs';
 import { feed, herdrWindow, liveRows } from './rows.mjs';
 import { classify } from './transcripts/search-shape.mjs';
 import { readTail } from './transcripts/transcript.mjs';
@@ -47,30 +47,30 @@ export function close(argv) {
     return 'usage: herd close <t…> [--working] [--dry]';
   }
 
-  const bosun = bosunLookup();
+  const inUse = protectedLookup();
 
-  if (!bosun.ok) {
+  if (!inUse.ok) {
     process.exitCode = 1;
 
-    return `refused: cannot locate Bosun (${bosun.why})`;
+    return `refused: cannot tell which sessions are in use (${inUse.why})`;
   }
 
   const rows = rowsOf(herdrWindow(), null);
-  const bosunInHerdr = bosun.ids.length && (!bosun.paneBackend || bosun.paneBackend === 'herdr');
+  const inUseInHerdr = inUse.ids.length && (!inUse.paneBackend || inUse.paneBackend === 'herdr');
 
   if (
-    bosunInHerdr &&
-    !rows.some((row) => bosun.ids.includes(row.address) || bosun.ids.includes(row.pane))
+    inUseInHerdr &&
+    !rows.some((row) => inUse.ids.includes(row.address) || inUse.ids.includes(row.pane))
   ) {
     process.exitCode = 1;
 
-    return "refused: cannot locate Bosun's active pane in this window";
+    return "refused: cannot find the in-use session's pane in this window";
   }
 
   const plan = closePlan(rows, f.rest.map(stripHcPrefix), {
     working: f.has('--working'),
     self: process.env.HC_TERMINAL_ID ? stripHcPrefix(process.env.HC_TERMINAL_ID) : null,
-    bosun: bosun.ids,
+    inUse: inUse.ids,
     countViews: true,
   });
 
@@ -89,17 +89,17 @@ export function away(argv) {
   return carry(plan, ['put away', 'put away'], f.has('--dry'));
 }
 
-// Where held work is checked: context-guard's CLI, pgrep, and the projects folder context-guard
+// Where held work is checked: the lineage hook, pgrep, and the projects folder the hook
 // reads transcripts from. Tests point these at fakes.
 const HELD_TOOLS = {
-  guard: GUARD_CLIS,
+  lineage: lineageHook,
   pgrep: 'pgrep',
   projects: join(process.env.CLAUDE_HOME ?? join(homedir(), '.claude'), 'projects'),
 };
 
 /**
  * Why a holder can't be closed yet, or null once nothing it holds is left: each item its
- * `.holding` record lists is over by context-guard's own reading (the one `await` uses), its
+ * `.holding` record lists is over by the lineage hook's own reading, its
  * foreground process has no children, and its transcript shows no live workflow or background
  * agent. Anything that can't be read counts as still held.
  */
@@ -116,31 +116,31 @@ export function heldWorkOf(row, detail, tools = HELD_TOOLS) {
   return parts.length ? parts.join('; ') : null;
 }
 
-// The held items context-guard still counts in flight, or why that can't be told; null when
+// The held items the lineage hook still counts in flight, or why that can't be told; null when
 // every one has ended.
 function heldItemsOf(row, tools) {
   if (!row.session) {
-    return 'no session id to ask context-guard about';
+    return 'no session id to ask the lineage hook about';
   }
 
   let session;
 
   try {
-    session = guardStatus(row.session, tools.guard);
+    session = guardStatus(row.session, tools.lineage());
   } catch (e) {
-    return `context-guard status unreadable (${e.stderr?.toString().trim() || e.message})`;
+    return `lineage hook status unreadable (${e.stderr?.toString().trim() || e.message})`;
   }
 
   return openHeldItems(session, guardSeesTranscript(session, tools.projects));
 }
 
-function guardStatus(sid, clis) {
-  const report = json(guardCli(clis), ['status', '--session', sid, '--json'], 20000);
+function guardStatus(sid, hook) {
+  const report = hookJson(hook, ['status', '--session', sid, '--json'], 20000);
 
   return report?.session ?? null;
 }
 
-// context-guard finds no in-flight work in a transcript it can't find, so an empty list only
+// The lineage hook finds no in-flight work in a transcript it can't find, so an empty list only
 // counts when it reads the same file: the sensor's path, else <projects>/*/<sid>.jsonl.
 function guardSeesTranscript(session, projects) {
   const recorded = session?.sensor?.transcript_path;
@@ -290,7 +290,7 @@ const TIDY_IO = {
   heldWork: (row, detail) => heldWorkOf(row, detail),
   lastPrompt: (row, since) => lastPromptOf(row.path, since),
   focus: focusedTab,
-  bosun: () => bosunLookup(),
+  inUse: () => protectedLookup(),
   act: herdrDo,
   self: () => process.env.HC_TERMINAL_ID ?? null,
   now: () => Date.now(),
@@ -311,19 +311,21 @@ function numberOption(argv, name, fallback) {
 
 // Checks that cover the whole run; if one fails nothing is closed or put away. Without the
 // lineage map or the caller's own terminal, plan mode still shows the view; --apply stops.
-function stopsOf({ bosun, focus, lineage, self, apply }) {
+function stopsOf({ inUse, focus, lineage, self, apply }) {
   const stops = [];
 
   if (apply && lineage === null) {
-    stops.push("context-guard's lineage map is unreadable, and old tabs aren't closed by name");
+    stops.push(
+      "no lineage map (hook not configured or unreadable), and old tabs aren't closed by name"
+    );
   }
 
   if (apply && !self) {
     stops.push("can't tell which terminal this is (HC_TERMINAL_ID unset)");
   }
 
-  if (!bosun.ok) {
-    stops.push(`can't tell which session Bosun is on (${bosun.why})`);
+  if (!inUse.ok) {
+    stops.push(`can't tell which sessions are in use (${inUse.why})`);
   }
 
   if (!focus.ok) {
@@ -382,9 +384,9 @@ export function tidyReport(argv, io = TIDY_IO) {
   const lineage = io.lineage();
   const now = io.now();
   const self = io.self();
-  const bosun = io.bosun();
+  const inUse = io.inUse();
   const focus = io.focus();
-  const stop = stopsOf({ bosun, focus, lineage, self, apply });
+  const stop = stopsOf({ inUse, focus, lineage, self, apply });
   const rows = io.rows(io.window(), io.sessions(), lineage);
   const backend =
     io.backend ??
@@ -398,7 +400,7 @@ export function tidyReport(argv, io = TIDY_IO) {
     lineage,
     away,
     self,
-    bosun: bosun.ids ?? null,
+    inUse: inUse.ids ?? null,
     stop,
     staleDays,
     now,
@@ -408,7 +410,8 @@ export function tidyReport(argv, io = TIDY_IO) {
 
   if (lineage === null && !apply) {
     report.warnings = [
-      "context-guard's lineage map is unreadable: old tabs by name only, and --apply will refuse",
+      'no lineage map (hook not configured or unreadable): old tabs by name only, ' +
+        'and --apply will refuse',
     ];
   }
 

@@ -19,7 +19,7 @@ import { forgetRows, invalidateCache, readCache, writeCache } from './cache.mjs'
 import { rexCommands } from './commands-rex.mjs';
 import { t3Capabilities, t3Commands } from './commands-t3.mjs';
 import { ago, isAgent, isExited, rowsOf } from './fleet.mjs';
-import { bosunLookup, lineageMap } from './guard.mjs';
+import { protectedLookup, lineageMap } from './hooks.mjs';
 import { otherLiveClaudeNote, recent, search } from './history.mjs';
 import { deep, focus, get, keys, last, read, type } from './inspect.mjs';
 import { liveClaudeSessions } from './liveness.mjs';
@@ -150,7 +150,7 @@ function commandsFor(backend) {
         tidyReport,
         lastPromptOf,
         otherLiveClaudeNote,
-        bosunLookup,
+        protectedLookup,
         readCache,
         writeCache,
         invalidateCache,

@@ -7,8 +7,8 @@ idle, your call (no activity in 3+ days)
   none
 tidy plan: 0 to close, 0 skipped (0 chains, 0 legacy); 0 idle and 1 exited for your call.
 --- calls
-["context-guard","terminals","--json"]
-["bosun","attach","panel","--json"]
+["lineage-hook","terminals","--json"]
+["protect-hook"]
 ["herdr-app","status"]
 ["hc","ls","--json"]
 ["herdr-app","ls"]

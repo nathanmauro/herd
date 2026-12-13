@@ -112,14 +112,14 @@ test('a whole tab closes as a tab; one terminal of a split closes as a pane', ()
 });
 
 test('close refuses working, needs-you, itself, Bosun and unknowns', () => {
-  const plan = closePlan(rows, ['t77', 't78', 't6t', 't80', 'tzz'], { self: 't6t', bosun: 't80' });
+  const plan = closePlan(rows, ['t77', 't78', 't6t', 't80', 'tzz'], { self: 't6t', inUse: 't80' });
   const why = Object.fromEntries(plan.refused.map((r) => [r.address, r.why]));
 
   assert.equal(plan.steps.length, 0);
   assert.match(why.t77, /^working; confirm the target/);
   assert.match(why.t78, /^needs you; confirm the target/);
   assert.equal(why.t6t, "that's this session");
-  assert.equal(why.t80, 'Bosun is on it; move Bosun first');
+  assert.equal(why.t80, 'in use (protect hook); leave it open');
   assert.equal(why.tzz, 'not in the window');
 });
 

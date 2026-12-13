@@ -105,7 +105,7 @@ const KEEP_FLAGS = {
 };
 
 // Environment a session's agent needs to find it again: which account's config dir holds the
-// transcript. Others in a launch's `env` prefix (CONTEXT_GUARD_SUCCESSOR, test knobs) stay behind.
+// transcript. Others in a launch's `env` prefix (successor markers, test knobs) stay behind.
 const KEEP_ENV = new Set(['CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_REMOTE_MEMORY_DIR', 'CODEX_HOME']);
 
 const isNameLike = (arg) => !arg.startsWith('-') && !/\n/.test(arg) && arg.length <= 100;

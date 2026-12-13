@@ -2,6 +2,6 @@ status: 0
 --- stdout
 would close: t3 atlas / shell
 --- calls
-["bosun","attach","panel","--json"]
+["protect-hook"]
 ["hc","ls","--json"]
 ["herdr-app","ls"]

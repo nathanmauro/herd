@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Record/replay stand-in for the programs herd runs (hc, herdr-app, bosun, context-guard, rex).
+// Record/replay stand-in for the programs herd runs (hc, herdr-app, rex, t3 and the hooks).
 // Linked under each program's name in a scratch bin dir placed first on PATH.
 //
 // Replay (default): answers from REPLAY_FIXTURE, a JSON file of

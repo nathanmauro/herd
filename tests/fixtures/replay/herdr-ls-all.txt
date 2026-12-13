@@ -11,4 +11,4 @@ t3  atlas / shell  ?
 ["hc","get","t1","--json"]
 ["hc","get","t2","--json"]
 ["hc","get","t3","--json"]
-["context-guard","terminals","--json"]
+["lineage-hook","terminals","--json"]

@@ -12,7 +12,7 @@ import {
   summaryOf,
   withForeground,
 } from './fleet.mjs';
-import { lineageMap } from './guard.mjs';
+import { lineageMap } from './hooks.mjs';
 import { readTail } from './transcripts/transcript.mjs';
 
 const INDEXER = fileURLToPath(new URL('./transcripts/index-sessions.mjs', import.meta.url));

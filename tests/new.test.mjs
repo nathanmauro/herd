@@ -28,7 +28,7 @@ function project(env, name = 'atlas') {
 
 const guardCall = (folder, argv, verdict = 'PASS\n') =>
   call(
-    'cockpit-spawn-guard',
+    'spawn-guard',
     [
       '--check',
       ['herdr-app', 'do', 'tab.new', '--folder', folder, ...argv].map(shellQuote).join(' '),
@@ -222,7 +222,7 @@ test('herd new on Herdr makes the space when there is none', (t) => {
   assert.equal(out.stdout, 'opened t41 in new space atlas / agy\n');
 });
 
-test('herd new stops on the WIP guard and opens nothing', (t) => {
+test('herd new stops on the spawn guard and opens nothing', (t) => {
   const env = replayHome(t);
   const folder = project(env);
   const calls = [
@@ -238,7 +238,7 @@ test('herd new stops on the WIP guard and opens nothing', (t) => {
   assert.match(out.stdout, /^No, not yet/);
   assert.deepEqual(
     out.calls.map((c) => c[0]),
-    ['cockpit-spawn-guard']
+    ['spawn-guard']
   );
 });
 

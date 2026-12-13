@@ -19,10 +19,18 @@ import { fileURLToPath } from 'node:url';
 const HERD = fileURLToPath(new URL('../../src/herd.mjs', import.meta.url));
 const BIN = fileURLToPath(new URL('./replay-bin.cjs', import.meta.url));
 
-export const PROGRAMS = ['hc', 'herdr-app', 'context-guard', 'rex', 't3', 'cockpit-spawn-guard'];
+export const PROGRAMS = [
+  'hc',
+  'herdr-app',
+  'lineage-hook',
+  'protect-hook',
+  'rex',
+  't3',
+  'spawn-guard',
+];
 
 /** A scratch home with the stand-in linked under each program name; removed after the test. */
-export function replayHome(t, { bosun = true } = {}) {
+export function replayHome(t) {
   const home = mkdtempSync(join(tmpdir(), 'herd-replay-'));
 
   t.after(() => rmSync(home, { recursive: true, force: true }));
@@ -38,12 +46,6 @@ export function replayHome(t, { bosun = true } = {}) {
 
   for (const name of PROGRAMS) {
     symlinkSync(shim, join(bin, name));
-  }
-
-  // herd looks for Bosun at ~/.local/bin/bosun.
-  if (bosun) {
-    mkdirSync(join(home, '.local/bin'), { recursive: true });
-    symlinkSync(shim, join(home, '.local/bin/bosun'));
   }
 
   return { home, bin };
@@ -65,7 +67,9 @@ export function runHerd(env, argv, fixture, extra = {}) {
       HERD_NO_VERIFY: '1',
       HERD_ROWS_MS: '0',
       HERD_RESTORE_VERIFY_MS: '0',
-      HERD_GUARD_CLI: join(env.bin, 'context-guard'),
+      HERD_LINEAGE_HOOK: join(env.bin, 'lineage-hook'),
+      HERD_PROTECT_HOOK: join(env.bin, 'protect-hook'),
+      HERD_SPAWN_GUARD: join(env.bin, 'spawn-guard'),
       REPLAY_FIXTURE: fixtureFile,
       REPLAY_LOG: log,
       TZ: 'UTC',

@@ -11,7 +11,7 @@ import { BackendDown, EXIT } from '../src/backend.mjs';
 import { normalizeHerdrKey, textToHerdrKeys } from '../src/backends/herdr.mjs';
 import { t3Commands } from '../src/commands-t3.mjs';
 import { ancestorsOf, selfCommand } from '../src/self.mjs';
-import { bosunIdsOf } from '../src/guard.mjs';
+import { protectedIdsOf } from '../src/hooks.mjs';
 import { otherLiveClaudeNote } from '../src/history.mjs';
 import { liveClaudeSessions } from '../src/liveness.mjs';
 import { call, replayHome, runHerd } from './fixtures/replay-env.mjs';
@@ -407,24 +407,24 @@ test('herd read supports --lines, --json, hc: prefix, and fixes slice(-0) / NaN'
   assert.equal(bad.status, 2);
 });
 
-// ---- bosunIdsOf ----
+// ---- protectedIdsOf ----
 
-test('bosunIdsOf includes stripped block:<uuid> for rex:block: and reports paneBackend', () => {
-  const rex = bosunIdsOf({
+test('protectedIdsOf includes stripped block:<uuid> for rex:block: and reports paneBackend', () => {
+  const rex = protectedIdsOf({
     phase: 'on',
     session: { pane_id: `rex:${BLOCK}`, session_id: S1 },
   });
 
   assert.deepEqual(rex, { ok: true, ids: [`rex:${BLOCK}`, BLOCK, S1], paneBackend: 'rex' });
 
-  const hc = bosunIdsOf({
+  const hc = protectedIdsOf({
     phase: 'on',
     session: { pane_id: 'hc:t5', session_id: S1 },
   });
 
   assert.deepEqual(hc, { ok: true, ids: ['hc:t5', 't5', S1], paneBackend: 'herdr' });
 
-  const t3 = bosunIdsOf({
+  const t3 = protectedIdsOf({
     phase: 'on',
     session: { pane_id: 't3:abcd1234', session_id: null },
   });

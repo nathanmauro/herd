@@ -7,11 +7,12 @@
 // The agent (default `claude`) starts in <folder>, in a new tab behind the shown one (unless
 // `--focus`), in the space matching <folder> or its name (or `--space`, or `--like <t>`'s space),
 // made when there's none. Cross-backend pane env vars are scrubbed from the spawned command so a
-// pane never inherits both Herdr and Rex identities. Run an optional launch policy before opening a tab.
+// pane never inherits both Herdr and Rex identities. An optional spawn guard hook can veto a
+// launch.
 import { execFileSync } from 'node:child_process';
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Refusal, checkAddresses } from './backend.mjs';
 import {
@@ -21,6 +22,7 @@ import {
   disambiguateBlockAddress,
   uuidOf,
 } from './backends/rex.mjs';
+import { hookArgv, spawnGuardHook } from './hooks.mjs';
 import { shellQuote } from './snapshot.mjs';
 
 const USAGE =
@@ -32,10 +34,6 @@ const VALUE_OPTIONS = ['--space', '--like', '--name', '--task', '--wait-agent'];
 const WAIT_POLL_MS = 500;
 const WAIT_TIMEOUT_MS = 25000;
 const FAILURE_TAIL_LINES = 15;
-
-const GUARDS = [
-  ...(process.env.PATH ?? '').split(':').map((dir) => dir && join(dir, 'cockpit-spawn-guard')),
-].filter(Boolean);
 
 /** The actual agent executable basename, skipping any leading `env [-u VAR] [K=V]` prefix. */
 export function commandBin(argv) {
@@ -187,11 +185,10 @@ export const promptArgs = (argv, task) => {
   return commandBin(argv) === 'agy' ? ['-i', task] : [task];
 };
 
-// An explicit policy is mandatory even if its path is wrong. Auto-detection is optional.
-export function spawnRefusal(argv, folder, { guards = GUARDS, exec = execFileSync } = {}) {
-  const guard = process.env.HERD_SPAWN_GUARD || guards.find((g) => existsSync(g));
-
-  if (!guard) {
+// The spawn guard hook gets `--check '<command>'` and refuses with stdout starting `BLOCK:`.
+// No hook means no policy; a configured hook that is missing or fails blocks the launch.
+export function spawnRefusal(argv, folder, { hook = spawnGuardHook(), exec = execFileSync } = {}) {
+  if (!hook) {
     return null;
   }
 
@@ -199,13 +196,15 @@ export function spawnRefusal(argv, folder, { guards = GUARDS, exec = execFileSyn
   let out;
 
   try {
-    out = exec(guard, ['--check', shown.join(' ')], {
+    const [program, args] = hookArgv(hook, ['--check', shown.join(' ')]);
+
+    out = exec(program, args, {
       encoding: 'utf8',
       timeout: 15000,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
   } catch (e) {
-    return `the WIP guard failed (${e.stderr?.toString().trim() || e.message}); nothing opened`;
+    return `the spawn guard failed (${e.stderr?.toString().trim() || e.message}); nothing opened`;
   }
 
   return out.startsWith('BLOCK:') ? out.slice(6).trim() : null;

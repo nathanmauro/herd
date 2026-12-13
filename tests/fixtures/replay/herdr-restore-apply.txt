@@ -10,5 +10,5 @@ not seen live yet: atlas / build (0 s); herd ls will show it once it starts
 ["hc","get","t1","--json"]
 ["hc","get","t2","--json"]
 ["hc","get","t3","--json"]
-["context-guard","terminals","--json"]
+["lineage-hook","terminals","--json"]
 ["herdr-app","do","tab.new","{\"name\":\"build\",\"folder\":\"/fixture/atlas\",\"argv\":[\"claude\",\"--model\",\"opus\",\"--resume\",\"aaaaaaaa-1111-4222-8333-444444444444\"],\"focus\":false,\"space\":\"sp1\"}"]

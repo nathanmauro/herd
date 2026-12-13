@@ -8,7 +8,18 @@ import { test } from 'node:test';
 
 const herd = fileURLToPath(new URL('../src/herd.mjs', import.meta.url));
 
-function closeFixture(t, bosunPhase) {
+// The protect hook, set the way a user sets it: in ~/.config/herd/hooks.json.
+function protectWith(home, bin) {
+  const config = join(home, '.config/herd');
+
+  mkdirSync(config, { recursive: true });
+  writeFileSync(
+    join(config, 'hooks.json'),
+    JSON.stringify({ protect: [join(bin, 'protect-hook')] })
+  );
+}
+
+function closeFixture(t, phase) {
   const home = mkdtempSync(join(tmpdir(), 'herd-close-'));
 
   t.after(() => rmSync(home, { recursive: true, force: true }));
@@ -18,7 +29,8 @@ function closeFixture(t, bosunPhase) {
   const script = (name, source) =>
     writeFileSync(join(bin, name), '#!/bin/sh\n' + source, { mode: 0o755 });
 
-  script('bosun', `echo '{"phase":"${bosunPhase}"}'`);
+  script('protect-hook', `echo '{"phase":"${phase}"}'`);
+  protectWith(home, bin);
   const terminals = [
     { address: 't7', agent: 'claude-code' },
     { address: 't9', agent: 'hc' },
@@ -55,15 +67,15 @@ test('close preserves an unnamed view sharing the named terminal’s tab', (t) =
   assert.match(acts, /^do pane\.close .*pane-t7/);
 });
 
-test('close stops when Bosun cannot identify its binding', (t) => {
+test('close stops when the protect hook cannot say what is in use', (t) => {
   const { result, acts } = closeFixture(t, 'unknown');
 
   assert.equal(acts, '');
-  assert.match(result.stdout, /refused.*Bosun/i);
+  assert.match(result.stdout, /refused: cannot tell which sessions are in use/);
   assert.notEqual(result.status, 0);
 });
 
-test('close on Herdr succeeds when Bosun is attached to a Rex pane and accepts hc: prefix', (t) => {
+test('close on Herdr succeeds when the in-use session is a Rex pane and accepts hc: prefix', (t) => {
   const home = mkdtempSync(join(tmpdir(), 'herd-close-rex-'));
 
   t.after(() => rmSync(home, { recursive: true, force: true }));
@@ -74,8 +86,9 @@ test('close on Herdr succeeds when Bosun is attached to a Rex pane and accepts h
   const script = (name, source) =>
     writeFileSync(join(bin, name), '#!/bin/sh\n' + source, { mode: 0o755 });
 
+  protectWith(home, bin);
   script(
-    'bosun',
+    'protect-hook',
     `echo '{"phase":"on","session":{"pane_id":"rex:block:0123abcd-0000-4000-8000-000000000001","session_id":"s-rex"}}'`
   );
   script('hc', `echo '{"terminals":[{"address":"t7","agent":"claude-code"}]}'`);

@@ -1,6 +1,6 @@
 {
   "name": "@nathanmauro/herd",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "One terminal view for coding agents in Rex, Herdr and T3 Code.",
   "license": "MIT",
   "author": "Nathan Mauro",

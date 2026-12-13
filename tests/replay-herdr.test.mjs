@@ -1,5 +1,5 @@
 // Golden record/replay tests for the Herdr backend: herd runs against recorded hc, herdr-app,
-// bosun and context-guard answers, and both what it prints and every call it makes must match
+// protect and lineage hook answers, and both what it prints and every call it makes must match
 // the goldens in fixtures/replay/. They were recorded before the backend extraction, so a
 // change in Herdr behavior shows up here. UPDATE_GOLDEN=1 rewrites them (only on purpose).
 import assert from 'node:assert/strict';
@@ -80,8 +80,8 @@ function fixture() {
     call('hc', ['ls', '--all', '--json'], TERMINALS),
     call('herdr-app', ['ls'], WINDOW),
     call('herdr-app', ['status'], { tab: 'tab1' }),
-    call('context-guard', ['terminals', '--json'], {}),
-    call('bosun', ['attach', 'panel', '--json'], { phase: 'off' }),
+    call('lineage-hook', ['terminals', '--json'], {}),
+    call('protect-hook', [], { phase: 'off' }),
     call('hc', ['read', 't1'], 'line one\nline two\n❯ \n'),
     call('herdr-app', ['do', 'agent.focus', '{"terminal":"t1"}'], {}),
   ];

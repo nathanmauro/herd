@@ -57,7 +57,7 @@ export function withForeground(app, terminals) {
 
 /**
  * One row per terminal in the window, with its tab, pane and transcript. `lineage` is
- * context-guard's terminal map (`terminals --json`); without it only legacy names mark old tabs.
+ * the lineage hook's terminal map (`terminals --json`); without it only legacy names mark old tabs.
  */
 export function rowsOf(app, feed, lineage = null) {
   const byAddress = new Map((feed?.sessions ?? []).map((s) => [s.address, s]));
@@ -129,20 +129,20 @@ function confirmedRecord(record, session) {
 }
 
 // Why a record the map holds for a terminal wasn't taken. Its name alone then can't make the tab
-// old for tidy: the record says context-guard knew this terminal, and not as this session.
+// old for tidy: the record says the lineage hook knew this terminal, and not as this session.
 function unmatchedWhy(raw, session) {
   if (!session?.id) {
-    return "context-guard has a record for it, but its live session can't be read";
+    return "the lineage hook has a record for it, but its live session can't be read";
   }
 
   if (raw.session !== session.id) {
     const named = String(raw.session ?? '?').slice(0, 8);
     const live = session.id.slice(0, 8);
 
-    return `context-guard's record for it names session ${named}, not the live ${live}`;
+    return `the lineage hook's record for it names session ${named}, not the live ${live}`;
   }
 
-  return "context-guard's record for it is malformed";
+  return "the lineage hook's record for it is malformed";
 }
 
 function withNewest(record, newest) {
@@ -256,13 +256,13 @@ export function lineOf(row, now) {
 /**
  * How to close `addresses`: one `tab.close` for a tab whose every terminal is named, else one
  * `pane.close` per terminal. Refuses what isn't in the window, the operator's own terminal,
- * the session Bosun is on (`bosun`: one id or a list), and working or needs-you sessions or a
- * holder whose job still runs (`row.heldWork`) unless `working` is set. `countViews` keeps a
- * tab with a view pane from closing whole, so only the named panes go.
+ * the sessions the protect hook names (`inUse`: one id or a list), and working or needs-you
+ * sessions or a holder whose job still runs (`row.heldWork`) unless `working` is set.
+ * `countViews` keeps a tab with a view pane from closing whole, so only the named panes go.
  */
 export function closePlan(rows, addresses, options = {}) {
-  const { working = false, self = null, bosun = null, countViews = false } = options;
-  const { taken, refused } = vet(rows, addresses, { working, self, bosun });
+  const { working = false, self = null, inUse = null, countViews = false } = options;
+  const { taken, refused } = vet(rows, addresses, { working, self, inUse });
   const steps = [];
 
   for (const [tabId, picked] of groupByTab(taken)) {
@@ -284,20 +284,20 @@ export function closePlan(rows, addresses, options = {}) {
  * Puts the tabs holding `addresses` away (`tab.settle`): out of the lists, still running. A
  * working or needs-you session may go too unless `working` is false.
  */
-export function awayPlan(rows, addresses, { working = true, self = null, bosun = null } = {}) {
-  const { taken, refused } = vet(rows, addresses, { working, self, bosun });
+export function awayPlan(rows, addresses, { working = true, self = null, inUse = null } = {}) {
+  const { taken, refused } = vet(rows, addresses, { working, self, inUse });
   const steps = [...groupByTab(taken)].map(([id, picked]) => step('tab.settle', { id }, picked));
 
   return { steps, refused };
 }
 
-function vet(rows, addresses, { working, self, bosun }) {
+function vet(rows, addresses, { working, self, inUse }) {
   const taken = [];
   const refused = [];
 
   for (const address of new Set(addresses)) {
     const row = rows.find((r) => r.address === address);
-    const why = refusal(row, { working, self, bosun });
+    const why = refusal(row, { working, self, inUse });
 
     if (why) {
       refused.push({ address, why });
@@ -309,7 +309,7 @@ function vet(rows, addresses, { working, self, bosun }) {
   return { taken, refused };
 }
 
-function refusal(row, { working, self, bosun }) {
+function refusal(row, { working, self, inUse }) {
   if (!row) {
     return 'not in the window';
   }
@@ -318,8 +318,8 @@ function refusal(row, { working, self, bosun }) {
     return "that's this session";
   }
 
-  if (isBosunOn(row, bosun)) {
-    return 'Bosun is on it; move Bosun first';
+  if (isInUseRow(row, inUse)) {
+    return 'in use (protect hook); leave it open';
   }
 
   if (LIVE.has(row.status) && !working) {
@@ -334,11 +334,11 @@ function refusal(row, { working, self, bosun }) {
   return null;
 }
 
-// `bosun` is one id or a list of them: the terminal, pane or session Bosun names. Under
+// `inUse` is one id or a list of them: the terminal, pane or session the protect hook names. Under
 // herdr-core its pane_id is the terminal address; the pane and session are matched as well so a
 // differently shaped id can't slip past.
-function isBosunOn(row, bosun) {
-  const ids = [bosun].flat().filter(Boolean);
+function isInUseRow(row, inUse) {
+  const ids = [inUse].flat().filter(Boolean);
 
   return [row.address, row.pane, row.session].some((id) => id && ids.includes(id));
 }
@@ -373,12 +373,13 @@ const step = (command, args, rows) => ({
  * Tidy acts in a batch, so it fails closed: whatever it can't confirm is a skip with a reason.
  * herd.mjs puts what it read on each row first: `pinned` (true, false, or null when unread),
  * `focused`, `prompt` ({ at, known, why }) and, for a holder, `heldWork` (null once every held
- * item is confirmed over). `stop` lists checks that failed for the whole run (Bosun, focus, the
- * lineage map or the caller's terminal under --apply); any of them skips every candidate.
+ * item is confirmed over). `stop` lists checks that failed for the whole run (protect hook,
+ * focus, the lineage map or the caller's terminal under --apply); any of them skips every
+ * candidate.
  * `only`, when given, is the addresses the user approved: nothing else is acted on.
  */
 export function tidyPlan(rows, options = {}) {
-  const { lineage = null, away = false, self = null, bosun = null, stop = [] } = options;
+  const { lineage = null, away = false, self = null, inUse = null, stop = [] } = options;
   const { staleDays = 3, now = Date.now(), only = null, backend = 'herdr' } = options;
   const herdCmd = backend && backend !== 'herdr' ? `herd --backend ${backend}` : 'herd';
 
@@ -404,8 +405,8 @@ export function tidyPlan(rows, options = {}) {
   const addresses = gated.map((r) => r.address);
   // Away hides a tab too, so a working or needs-you predecessor stays in sight either way.
   const plan = away
-    ? awayPlan(rows, addresses, { working: false, self, bosun })
-    : closePlan(rows, addresses, { self, bosun, countViews: true });
+    ? awayPlan(rows, addresses, { working: false, self, inUse })
+    : closePlan(rows, addresses, { self, inUse, countViews: true });
 
   for (const [address, verdict] of verdictsOf(plan, away ? 'away' : 'close')) {
     verdicts.set(address, verdict);
@@ -538,9 +539,9 @@ function heldRefusal(row) {
 }
 
 /**
- * Why context-guard still counts a holder's work as running, or null when every item its
+ * Why the lineage hook still counts a holder's work as running, or null when every item its
  * `.holding` record lists has ended. `session` is `status --session <sid> --json`'s `session`;
- * `seen` says context-guard found the transcript it reads endings from. Fails closed.
+ * `seen` says the lineage hook found the transcript it reads endings from. Fails closed.
  */
 export function openHeldItems(session, seen) {
   const items = session?.holding?.items;
@@ -551,11 +552,11 @@ export function openHeldItems(session, seen) {
   }
 
   if (!seen) {
-    return "context-guard can't find its transcript to see the held work end";
+    return "the lineage hook can't find its transcript to see the held work end";
   }
 
   if (!Array.isArray(running)) {
-    return "context-guard's in-flight list unreadable";
+    return "the lineage hook's in-flight list unreadable";
   }
 
   const open = items.filter((item) => running.some((r) => sameItem(item, r)));

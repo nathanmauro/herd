@@ -29,7 +29,7 @@ With **Node.js 22+**, try [Herd on npm](https://www.npmjs.com/package/@nathanmau
 without a global install.
 
 ```sh
-npx @nathanmauro/herd@0.1.0 demo
+npx @nathanmauro/herd@0.1.1 demo
 ```
 
 Once downloaded, the demo runs offline. Its five sessions are fictional. Herd reads no session
@@ -102,7 +102,7 @@ Herd never automatically resends an unconfirmed message.
 
 Run `herd --backend herdr tidy` for a cleanup plan. An idle tab can still hold important work.
 Herd looks for evidence that a session has been superseded, explains what it would keep and
-rechecks each candidate before acting. Applying a plan requires a compatible lineage provider.
+rechecks each candidate before acting. Applying a plan requires a [lineage hook](docs/cli.md#hooks).
 [Read the safety checks](docs/cli.md#cleanup) before using `--apply`.
 
 **Local data matters.** Rex and Herdr sends store the message body locally for explicit retries.

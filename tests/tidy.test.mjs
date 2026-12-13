@@ -4,7 +4,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { dropViews, lineOf, rowsOf, summaryOf, withForeground } from '../src/fleet.mjs';
-import { bosunLookup, lineageMap } from '../src/guard.mjs';
+import { hookOf, lineageMap, protectedLookup } from '../src/hooks.mjs';
 import { heldWorkOf, lastPromptOf, tidyReport } from '../src/tidy.mjs';
 
 const DAY = 24 * 3600 * 1000;
@@ -109,7 +109,7 @@ function fake(options = {}) {
   const { app = APP, feed = FEED, lineage = MAP } = options;
   // The operator's own terminal: known, and not one of the tabs in APP.
   const { held = {}, failing = [], self = 't-op' } = options;
-  const { bosun = { ok: true, ids: [] }, focus = { ok: true, tab: null } } = options;
+  const { inUse = { ok: true, ids: [] }, focus = { ok: true, tab: null } } = options;
   const { prompts = {}, details = {} } = options;
   // What the re-check before each step reads instead, once planning is done.
   const { later = {} } = options;
@@ -154,7 +154,7 @@ function fake(options = {}) {
       }
     },
     self: () => self,
-    bosun: () => bosun,
+    inUse: () => inUse,
     now: () => NOW,
   };
 
@@ -420,7 +420,7 @@ test('a bad --stale-days is a usage error', () => {
   assert.match(text, /^usage: herd tidy/);
 });
 
-test('the lineage map loads from the guard CLI and is null when it fails', (t) => {
+test('the lineage map loads from the lineage hook and is null when it fails', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'herd-guard-'));
 
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -433,9 +433,10 @@ test('the lineage map loads from the guard CLI and is null when it fails', (t) =
   chmodSync(good, 0o755);
   chmodSync(bad, 0o755);
 
-  assert.deepEqual(lineageMap([good]), { t1: MAP.t1 });
-  assert.equal(lineageMap([bad]), null);
-  assert.equal(lineageMap([join(dir, 'missing')]), null);
+  assert.deepEqual(lineageMap({ argv: [good] }), { t1: MAP.t1 });
+  assert.equal(lineageMap({ argv: [bad] }), null);
+  assert.equal(lineageMap({ error: 'the lineage hook is missing' }), null);
+  assert.equal(lineageMap(null), null);
 });
 
 const entryOf = (report, address) => {
@@ -453,26 +454,26 @@ test('a candidate with no status or one herd does not know is skipped', () => {
   assert.match(entryOf(odd, 't2').why, /^status thinking; can't tell/);
 });
 
-test('the session Bosun is on is skipped, by terminal, pane or session id', () => {
-  const byTerminal = tidyJson([], fake({ bosun: { ok: true, ids: ['t2'] } }).io);
-  const byPane = tidyJson([], fake({ bosun: { ok: true, ids: ['p-t6'] } }).io);
-  const bySession = tidyJson([], fake({ bosun: { ok: true, ids: ['p-x', 's1'] } }).io);
+test('a session the protect hook names is skipped, by terminal, pane or session id', () => {
+  const byTerminal = tidyJson([], fake({ inUse: { ok: true, ids: ['t2'] } }).io);
+  const byPane = tidyJson([], fake({ inUse: { ok: true, ids: ['p-t6'] } }).io);
+  const bySession = tidyJson([], fake({ inUse: { ok: true, ids: ['p-x', 's1'] } }).io);
 
-  assert.equal(entryOf(byTerminal, 't2').why, 'Bosun is on it; move Bosun first');
-  assert.equal(entryOf(byPane, 't6').why, 'Bosun is on it; move Bosun first');
-  assert.equal(entryOf(bySession, 't1').why, 'Bosun is on it; move Bosun first');
+  assert.equal(entryOf(byTerminal, 't2').why, 'in use (protect hook); leave it open');
+  assert.equal(entryOf(byPane, 't6').why, 'in use (protect hook); leave it open');
+  assert.equal(entryOf(bySession, 't1').why, 'in use (protect hook); leave it open');
   assert.equal(entryOf(bySession, 't2').action, 'close');
 });
 
-test('a failed Bosun lookup stops every action and says so', () => {
-  const { io, calls } = fake({ bosun: { ok: false, why: 'timed out' } });
+test('a failed protect hook stops every action and says so', () => {
+  const { io, calls } = fake({ inUse: { ok: false, why: 'timed out' } });
   const { text, failed } = tidyReport(['--apply'], io);
-  const report = tidyJson([], fake({ bosun: { ok: false, why: 'timed out' } }).io);
+  const report = tidyJson([], fake({ inUse: { ok: false, why: 'timed out' } }).io);
   const entries = [...report.chains.flatMap((c) => c.predecessors), ...report.legacy];
 
   assert.deepEqual(calls, []);
   assert.equal(failed, true);
-  assert.match(text, /^stopped: can't tell which session Bosun is on \(timed out\); nothing is/);
+  assert.match(text, /^stopped: can't tell which sessions are in use \(timed out\); nothing is/);
   assert.ok(entries.every((e) => e.action === 'skip'));
   assert.equal(report.counts.planned, 0);
 });
@@ -633,7 +634,7 @@ function scratch(t) {
 
 const jsonl = (...records) => `${records.map((r) => JSON.stringify(r)).join('\n')}\n`;
 
-// A holder's context-guard status: what it holds and what still runs.
+// A holder's lineage hook status: what it holds and what still runs.
 function guardWith(box, { items, inFlight = [], transcript }) {
   const session = {
     session_id: 's8',
@@ -654,7 +655,11 @@ test('held work: a stale marker whose items ended and no children is nothing', (
     jsonl({ type: 'user', timestamp: '2026-01-01T00:00:00Z' })
   );
   const guard = guardWith(box, { items: [BASH_ITEM], transcript });
-  const tools = { guard: [guard], pgrep: box.script('pgrep', 'exit 1'), projects: box.dir };
+  const tools = {
+    lineage: () => ({ argv: [guard] }),
+    pgrep: box.script('pgrep', 'exit 1'),
+    projects: box.dir,
+  };
   const row = { address: 't8', session: 's8', path: transcript, program: 'claude' };
 
   assert.equal(heldWorkOf(row, { foreground: { pid: 42 } }, tools), null);
@@ -675,7 +680,11 @@ test('held work: an item still in flight, children, or anything unreadable holds
   const row = { address: 't8', session: 's8', path: transcript, program: 'claude' };
   const detail = { foreground: { pid: 42 } };
   const none = box.script('pgrep-none', 'exit 1');
-  const tools = (guard, pgrep = none, projects = box.dir) => ({ guard: [guard], pgrep, projects });
+  const tools = (guard, pgrep = none, projects = box.dir) => ({
+    lineage: () => ({ argv: [guard] }),
+    pgrep,
+    projects,
+  });
 
   const running = guardWith(box, { items: [BASH_ITEM], inFlight: [BASH_ITEM], transcript });
   const unread = box.script('pgrep-bad', 'echo "pgrep: bad" >&2\nexit 3');
@@ -691,10 +700,10 @@ test('held work: an item still in flight, children, or anything unreadable holds
   assert.equal(heldWorkOf(row, detail, tools(ended, kids)), 'processes: node');
   assert.equal(heldWorkOf(row, detail, tools(noRecord)), 'no holding record lists what it holds');
   assert.match(heldWorkOf(row, detail, tools(unseen)), /can't find its transcript/);
-  assert.match(heldWorkOf(row, detail, tools(broken)), /^context-guard status unreadable \(nope\)/);
+  assert.match(heldWorkOf(row, detail, tools(broken)), /^lineage hook status unreadable \(nope\)/);
 });
 
-test('held work: a transcript context-guard finds under projects counts as seen', (t) => {
+test('held work: a transcript the lineage hook finds under projects counts as seen', (t) => {
   const box = scratch(t);
   const project = join(box.dir, 'proj');
 
@@ -702,7 +711,11 @@ test('held work: a transcript context-guard finds under projects counts as seen'
   writeFileSync(join(project, 's8.jsonl'), '');
 
   const guard = guardWith(box, { items: [BASH_ITEM] });
-  const tools = { guard: [guard], pgrep: box.script('pgrep', 'exit 1'), projects: box.dir };
+  const tools = {
+    lineage: () => ({ argv: [guard] }),
+    pgrep: box.script('pgrep', 'exit 1'),
+    projects: box.dir,
+  };
   const row = { address: 't8', session: 's8', path: null, program: 'claude' };
 
   assert.equal(heldWorkOf(row, { foreground: { pid: 42 } }, tools), null);
@@ -730,24 +743,63 @@ test('the last prompt is read from the transcript and fails closed', (t) => {
   assert.equal(lastPromptOf(join(box.dir, 'missing.jsonl'), NOW).known, false);
 });
 
-test('the Bosun lookup fails closed on errors and anything but on or off', (t) => {
+test('the protect hook fails closed on errors and anything but on or off', (t) => {
   const box = scratch(t);
-  const panel = (state) => box.script(`bosun-${state.phase}`, `echo '${JSON.stringify(state)}'`);
+  const panel = (state) => box.script(`protect-${state.phase}`, `echo '${JSON.stringify(state)}'`);
 
   const on = panel({ phase: 'on', session: { pane_id: 't5', session_id: 's5' } });
   const off = panel({ phase: 'off', session: null });
   const starting = panel({ phase: 'starting', session: null });
   const nameless = panel({ phase: 'on', session: null });
-  const failing = box.script('bosun-fail', 'echo boom >&2\nexit 1');
-  const garbage = box.script('bosun-garbage', 'echo not json');
+  const failing = box.script('protect-fail', 'echo boom >&2\nexit 1');
+  const garbage = box.script('protect-garbage', 'echo not json');
 
-  assert.deepEqual(bosunLookup(on), { ok: true, ids: ['t5', 's5'], paneBackend: 'herdr' });
-  assert.deepEqual(bosunLookup(off), { ok: true, ids: [], paneBackend: null });
-  assert.deepEqual(bosunLookup(join(box.dir, 'missing')), { ok: true, ids: [], paneBackend: null });
-  assert.deepEqual(bosunLookup(starting), { ok: false, why: 'Bosun is starting' });
-  assert.equal(bosunLookup(nameless).ok, false);
-  assert.deepEqual(bosunLookup(failing), { ok: false, why: 'boom' });
-  assert.equal(bosunLookup(garbage).ok, false);
+  const hook = (path) => ({ argv: [path] });
+
+  assert.deepEqual(protectedLookup(hook(on)), {
+    ok: true,
+    ids: ['t5', 's5'],
+    paneBackend: 'herdr',
+  });
+  assert.deepEqual(protectedLookup(hook(off)), { ok: true, ids: [], paneBackend: null });
+  assert.deepEqual(protectedLookup(null), { ok: true, ids: [], paneBackend: null });
+  assert.deepEqual(protectedLookup({ error: 'the protect hook /x is missing' }), {
+    ok: false,
+    why: 'the protect hook /x is missing',
+  });
+  assert.deepEqual(protectedLookup(hook(starting)), {
+    ok: false,
+    why: 'the protect hook reports starting',
+  });
+  assert.equal(protectedLookup(hook(nameless)).ok, false);
+  assert.deepEqual(protectedLookup(hook(failing)), { ok: false, why: 'boom' });
+  assert.equal(protectedLookup(hook(garbage)).ok, false);
+});
+
+test('hooks come from env first, then hooks.json, and fail closed when unusable', (t) => {
+  const box = scratch(t);
+  const program = box.script('lineage', 'exit 0');
+  const file = join(box.dir, 'hooks.json');
+  const write = (config) =>
+    writeFileSync(file, typeof config === 'string' ? config : JSON.stringify(config));
+
+  assert.equal(hookOf('lineage', { env: {}, file }), null);
+
+  write({ lineage: [program, '--flag'], protect: null });
+  assert.deepEqual(hookOf('lineage', { env: {}, file }), { argv: [program, '--flag'] });
+  assert.equal(hookOf('protect', { env: {}, file }), null);
+  assert.deepEqual(hookOf('lineage', { env: { HERD_LINEAGE_HOOK: program }, file }), {
+    argv: [program],
+  });
+
+  write({ spawnGuard: 'relative-guard' });
+  assert.match(hookOf('spawnGuard', { env: {}, file }).error, /absolute path/);
+
+  write({ protect: join(box.dir, 'missing') });
+  assert.match(hookOf('protect', { env: {}, file }).error, /is missing/);
+
+  write('{ not json');
+  assert.match(hookOf('lineage', { env: {}, file }).error, /unreadable/);
 });
 
 // B1: a record the map holds for a terminal that doesn't match its live session.
@@ -774,9 +826,12 @@ test('--apply without the lineage map stops; plan mode warns', () => {
 
   assert.deepEqual(calls, []);
   assert.equal(applied.failed, true);
-  assert.match(applied.text, /^stopped: context-guard's lineage map is unreadable, and old tabs/);
+  assert.match(
+    applied.text,
+    /^stopped: no lineage map \(hook not configured or unreadable\), and old tabs/
+  );
   assert.equal(planned.failed, false);
-  assert.match(planned.text, /^warning: context-guard's lineage map is unreadable/m);
+  assert.match(planned.text, /^warning: no lineage map \(hook not configured or unreadable\)/m);
 });
 
 // B2: only a confirmed agent in front makes a candidate.

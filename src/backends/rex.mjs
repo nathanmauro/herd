@@ -259,8 +259,8 @@ export function blockAddress(blockId, len = 8) {
 
 /**
  * Normalize a Rex address to lowercase `rex:<id>` (requiring 8 leading hex chars so all-hyphen
- * values like `rex:--------` are rejected). Accepts short/full `rex:<uuid-prefix>` and Bosun's
- * `rex:block:<uuid>`. Returns `null` when malformed.
+ * values like `rex:--------` are rejected). Accepts short/full `rex:<uuid-prefix>` and the protect
+ * hook's `rex:block:<uuid>`. Returns `null` when malformed.
  */
 export function normalizeRexAddress(addr) {
   const match = /^rex:(?:block:)?([0-9a-f]{8}(?:[0-9a-f-]{0,28})?)$/i.exec(String(addr ?? ''));
@@ -772,8 +772,8 @@ export function rexWindow(io = REX_IO) {
 }
 
 /**
- * Concurrent Rex window (bounded pool, default 8) to stay comfortably inside Bosun's 3 s timeout
- * while keeping deterministic space/tab/block ordering.
+ * Concurrent Rex window (bounded pool, default 8) to stay comfortably inside a caller's 3 s
+ * timeout while keeping deterministic space/tab/block ordering.
  */
 export async function rexWindowAsync(io = REX_IO, { concurrency = 8 } = {}) {
   const sessionsFn = io.sessionsAsync ?? io.sessions;

@@ -67,7 +67,7 @@ async function list(argv, shared, io) {
   const rows = await io.rows({ limit, subagents: f.has('--all') });
 
   if (f.has('--old')) {
-    return f.has('--json') ? '[]' : 'no old tabs on t3 (context-guard rotates Herdr tabs only)';
+    return f.has('--json') ? '[]' : 'no old tabs on t3 (lineage hooks cover Herdr tabs only)';
   }
 
   if (f.has('--json')) {

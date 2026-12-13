@@ -18,5 +18,5 @@ after a restart: herd restore (dry run), then herd restore --apply
 ["hc","get","t1","--json"]
 ["hc","get","t2","--json"]
 ["hc","get","t3","--json"]
-["context-guard","terminals","--json"]
+["lineage-hook","terminals","--json"]
 ["hc","get","t1","--json"]

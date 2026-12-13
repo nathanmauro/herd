@@ -95,15 +95,9 @@ Rex offers a preview because the server cannot establish which tab the desktop a
 showing. T3 has no terminal cleanup command.
 
 Herdr can apply a plan when running inside a known Herdr terminal with reliable focus and
-lineage information. The optional `context-guard` integration supplies that lineage. It is
-external to this repository. With no provider, Herd can recognize legacy `old→` and `hold→`
-names for review and refuses to apply the plan.
-
-- `terminals --json` must return an object keyed by terminal address. A record identifies the
-  live `session`, its `lineage`, integer `generation` and `state`.
-- For held work, `status --session <id> --json` must report the session and its in-flight work.
-  Herd protects a tab when that evidence is incomplete.
-- When configured, Bosun's active voice session is protected too.
+lineage information. A [lineage hook](#hooks) supplies that lineage. With no hook, Herd can
+recognize legacy `old→` and `hold→` names for review and refuses to apply the plan. A
+[protect hook](#hooks) can name sessions in use, and `close` and `tidy` leave those open.
 
 Apply only after reviewing the plan. Pass the exact addresses you reviewed after `--apply`.
 **Omitting addresses selects every eligible candidate.** Each step rechecks the live tab and
@@ -137,20 +131,55 @@ The separate `herd t3 auth` consent flow is for interrupts that require an addit
 
 All overrides are optional. Use absolute paths for executables and directories.
 
-| Variable                           | Purpose                                                                      |
-| ---------------------------------- | ---------------------------------------------------------------------------- |
-| `HERD_REX_BIN`, `HERD_REX_SERVER`  | Choose a Rex binary or server. Herd disables Rex autostart.                  |
-| `T3CODE_HOME`, `T3_BIN`            | Override the T3 home or launcher                                             |
-| `HERD_ROWS_MS`                     | Set the row cache lifetime in milliseconds. Zero always reads fresh.         |
-| `HERD_CACHE_DIR`, `HERD_STATE_DIR` | Isolate cache and state, useful for testing a second checkout                |
-| `HERD_TRANSCRIPT_ROOTS`            | JSON array of agent home directories                                         |
-| `HERD_NO_VERIFY=1`                 | Skip background receipt checks during unrelated commands                     |
-| `HERD_GUARD_CLI`, `HERD_BOSUN_BIN` | Override the optional lineage and voice integrations                         |
-| `HERD_SPAWN_GUARD`                 | Select a launch policy for `new`. A missing configured policy blocks launch. |
-| `NO_COLOR`                         | Disable color in the overview                                                |
+| Variable                           | Purpose                                                              |
+| ---------------------------------- | -------------------------------------------------------------------- |
+| `HERD_REX_BIN`, `HERD_REX_SERVER`  | Choose a Rex binary or server. Herd disables Rex autostart.          |
+| `T3CODE_HOME`, `T3_BIN`            | Override the T3 home or launcher                                     |
+| `HERD_ROWS_MS`                     | Set the row cache lifetime in milliseconds. Zero always reads fresh. |
+| `HERD_CACHE_DIR`, `HERD_STATE_DIR` | Isolate cache and state, useful for testing a second checkout        |
+| `HERD_TRANSCRIPT_ROOTS`            | JSON array of agent home directories                                 |
+| `HERD_NO_VERIFY=1`                 | Skip background receipt checks during unrelated commands             |
+| `HERD_LINEAGE_HOOK`                | Path of the lineage hook; overrides `hooks.json`                     |
+| `HERD_PROTECT_HOOK`                | Path of the protect hook; overrides `hooks.json`                     |
+| `HERD_SPAWN_GUARD`                 | Path of the spawn guard hook; overrides `hooks.json`                 |
+| `NO_COLOR`                         | Disable color in the overview                                        |
 
 Local process inspection on macOS uses `lsof`, `sqlite3` and a small Python 3 helper for
 Rex argument boundaries. Incomplete process information can limit identity checks and restore.
+
+## Hooks
+
+Hooks are optional programs Herd asks before it closes or opens tabs. None ship with Herd,
+and none run unless you configure them. Set each one by env var, or in
+`~/.config/herd/hooks.json`:
+
+```json
+{
+  "lineage": "/usr/local/bin/my-lineage",
+  "protect": ["/usr/local/bin/my-voice", "status", "--json"],
+  "spawnGuard": "/usr/local/bin/my-launch-policy"
+}
+```
+
+A hook is an absolute path, or an argv array whose first item is one. Herd appends its
+request to that argv. A configured hook that is missing, not absolute or fails makes the
+command that needs it stop, and nothing is closed or opened. The env var wins over the file.
+
+| Hook         | Herd runs                      | It must print                                                       |
+| ------------ | ------------------------------ | ------------------------------------------------------------------- |
+| `lineage`    | `terminals --json`             | An object keyed by terminal address (below)                         |
+| `lineage`    | `status --session <id> --json` | `{ "session": … }` with the held work still in flight (below)       |
+| `protect`    | the argv as configured         | `{ "phase": "on", "session": { "pane_id", "session_id" } }`         |
+| `spawnGuard` | `--check '<tab.new command>'`  | Anything to allow; a line starting `BLOCK:` refuses with its reason |
+
+- A `terminals --json` record names the live `session`, its `lineage`, an integer `generation`
+  and a `state`. Herd keeps the newest generation of each lineage open; `state: "holding"`
+  marks a tab kept alive for work its successor waits on.
+- For held work, `status --session <id> --json` must report the session and its in-flight
+  items. Herd protects a tab when that evidence is incomplete.
+- The protect hook's `phase` is `on`, `off` or `failed`. Under `on`, `pane_id` is the Herdr
+  terminal or `rex:block:<uuid>`, and Herd leaves that pane and session open. Any other phase
+  stops `close` and `tidy`.
 
 ## Exit codes
 

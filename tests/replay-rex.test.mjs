@@ -61,7 +61,7 @@ const WHOAMI_LOCAL = call('rex', [...R, 'whoami', '--json'], {
   rex_version: '1.0.1',
   api_revision: 31,
 });
-const BOSUN_OFF = call('bosun', ['attach', 'panel', '--json'], { phase: 'off' });
+const BOSUN_OFF = call('protect-hook', [], { phase: 'off' });
 
 function rexWindowCalls(process = SHELL_PROCESS, status = EMPTY_STATUS, prefix = R) {
   return [
@@ -1308,15 +1308,15 @@ test('close on rex enforces Bosun guard (rex:block:, unknown, missing, and Herdr
   const closeCall = call('rex', api('block.close', { session_id: S1, block_id: BLOCK }), '{}');
 
   const bosunUnknown = runHerd(env, ['--backend', 'rex', 'close', 'rex:b10c0001'], {
-    calls: [call('bosun', ['attach', 'panel', '--json'], { phase: 'unknown' })],
+    calls: [call('protect-hook', [], { phase: 'unknown' })],
   });
 
   assert.equal(bosunUnknown.status, 1);
-  assert.match(bosunUnknown.stdout, /refused: cannot locate Bosun/);
+  assert.match(bosunUnknown.stdout, /refused: cannot tell which sessions are in use/);
 
   const bosunOnBlock = runHerd(env, ['--backend', 'rex', 'close', 'rex:b10c0001', '--working'], {
     calls: [
-      call('bosun', ['attach', 'panel', '--json'], {
+      call('protect-hook', [], {
         phase: 'on',
         session: { pane_id: `rex:${BLOCK}`, session_id: A },
       }),
@@ -1325,11 +1325,11 @@ test('close on rex enforces Bosun guard (rex:block:, unknown, missing, and Herdr
   });
 
   assert.equal(bosunOnBlock.status, 1);
-  assert.match(bosunOnBlock.stdout, /refused rex:b10c0001: Bosun is on it/);
+  assert.match(bosunOnBlock.stdout, /refused rex:b10c0001: in use \(protect hook\)/);
 
   const bosunMissingRex = runHerd(env, ['--backend', 'rex', 'close', 'rex:b10c0001'], {
     calls: [
-      call('bosun', ['attach', 'panel', '--json'], {
+      call('protect-hook', [], {
         phase: 'on',
         session: { pane_id: `rex:${BLOCK2}`, session_id: B },
       }),
@@ -1338,12 +1338,12 @@ test('close on rex enforces Bosun guard (rex:block:, unknown, missing, and Herdr
   });
 
   assert.equal(bosunMissingRex.status, 1);
-  assert.match(bosunMissingRex.stdout, /cannot locate Bosun's active pane in this window/);
+  assert.match(bosunMissingRex.stdout, /cannot find the in-use session's pane in this window/);
 
   // Bosun on a Herdr pane (`t7`) does NOT block closing an unrelated Rex pane.
   const bosunOnHerdr = runHerd(env, ['--backend', 'rex', 'close', 'rex:b10c0001'], {
     calls: [
-      call('bosun', ['attach', 'panel', '--json'], {
+      call('protect-hook', [], {
         phase: 'on',
         session: { pane_id: 't7', session_id: B },
       }),
@@ -1443,7 +1443,7 @@ test('focus on rex skips process calls, treats omitted connection_state as conne
   assert.equal(down.status, 5);
 });
 
-test('tidy on rex reads window once, wires bosun, exits 0 on clean plan; --apply refuses', (t) => {
+test('tidy on rex reads window once, wires inUse, exits 0 on clean plan; --apply refuses', (t) => {
   const env = replayHome(t);
   const plan = runHerd(env, ['--backend', 'rex', 'tidy'], {
     calls: [BOSUN_OFF, ...rexWindowCalls(CLAUDE_PROCESS)],
@@ -1458,10 +1458,7 @@ test('tidy on rex reads window once, wires bosun, exits 0 on clean plan; --apply
   );
 
   const badBosun = runHerd(env, ['--backend', 'rex', 'tidy'], {
-    calls: [
-      call('bosun', ['attach', 'panel', '--json'], { phase: 'unknown' }),
-      ...rexWindowCalls(CLAUDE_PROCESS),
-    ],
+    calls: [call('protect-hook', [], { phase: 'unknown' }), ...rexWindowCalls(CLAUDE_PROCESS)],
   });
 
   assert.equal(badBosun.status, 1);
@@ -1630,7 +1627,7 @@ test('close on rex does not confuse sibling UUIDv7 blocks under Bosun guard', (t
   const b1 = 'block:abcde123-36df-7000-8000-000000000001';
   const b2 = 'block:abcde123-371e-7000-8000-000000000002';
   const calls = [
-    call('bosun', ['attach', 'panel', '--json'], {
+    call('protect-hook', [], {
       phase: 'on',
       session: { pane_id: `rex:${b1}`, session_id: A },
     }),

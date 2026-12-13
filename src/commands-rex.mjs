@@ -48,10 +48,10 @@ const statusRank = (status) => {
   return i < 0 ? STATUS_ORDER.length : i;
 };
 
-function expandBosunIds(bosun) {
+function expandInUseIds(inUse) {
   const expanded = new Set();
 
-  for (const id of bosun?.ids ?? []) {
+  for (const id of inUse?.ids ?? []) {
     if (!id) {
       continue;
     }
@@ -76,20 +76,20 @@ function expandBosunIds(bosun) {
   return expanded;
 }
 
-function bosunTargetsRex(bosun) {
-  if (bosun?.paneBackend) {
-    return bosun.paneBackend === 'rex';
+function inUseOnRex(inUse) {
+  if (inUse?.paneBackend) {
+    return inUse.paneBackend === 'rex';
   }
 
-  return (bosun?.ids ?? []).some(
+  return (inUse?.ids ?? []).some(
     (id) =>
       typeof id === 'string' &&
       (id.toLowerCase().startsWith('rex:') || id.toLowerCase().startsWith('block:'))
   );
 }
 
-function matchesBosun(terminal, sessionId, bosunIds) {
-  if (!bosunIds.size) {
+function isInUse(terminal, sessionId, inUseIds) {
+  if (!inUseIds.size) {
     return false;
   }
 
@@ -101,7 +101,7 @@ function matchesBosun(terminal, sessionId, bosunIds) {
     sessionId,
   ].filter(Boolean);
 
-  return candidates.some((c) => bosunIds.has(c));
+  return candidates.some((c) => inUseIds.has(c));
 }
 
 function readCachedRows(shared) {
@@ -269,7 +269,7 @@ async function rexList(argv, shared, io) {
   const f = shared.flags(argv);
 
   if (f.has('--old')) {
-    return f.has('--json') ? '[]' : 'no old tabs on rex (context-guard rotates Herdr tabs only)';
+    return f.has('--json') ? '[]' : 'no old tabs on rex (lineage hooks cover Herdr tabs only)';
   }
 
   const now = Date.now();
@@ -528,7 +528,7 @@ function rexType(argv, io) {
   return `${paste ? 'pasted' : 'typed'} ${text.length} char${text.length === 1 ? '' : 's'} to ${found.terminal.terminal}`;
 }
 
-function resolveSessionsForBosun(window, shared, io) {
+function sessionsForInUse(window, shared, io) {
   const byBlock = new Map();
   const terminals = (window.spaces ?? []).flatMap((s) =>
     (s.tabs ?? []).flatMap((t) => t.terminals ?? [])
@@ -558,7 +558,7 @@ function resolveSessionsForBosun(window, shared, io) {
 }
 
 /**
- * `herd close` on Rex: protects Bosun's active pane/session (failing closed if unreadable),
+ * `herd close` on Rex: protects the sessions the protect hook names (failing closed if unreadable),
  * protects itself, dedupes repeated addresses, allows closing bare shells and known `idle`/`done`
  * agents without `--working`, and requires `--working` for `working`/`blocked`/`error`/unknown.
  */
@@ -569,31 +569,29 @@ async function rexClose(argv, shared, io) {
     return 'usage: herd close <t…> [--working] [--dry]';
   }
 
-  const bosun =
-    typeof shared.bosunLookup === 'function' ? shared.bosunLookup() : { ok: true, ids: [] };
+  const inUse =
+    typeof shared.protectedLookup === 'function' ? shared.protectedLookup() : { ok: true, ids: [] };
 
-  if (!bosun.ok) {
+  if (!inUse.ok) {
     process.exitCode = 1;
 
-    return `refused: cannot locate Bosun (${bosun.why})`;
+    return `refused: cannot tell which sessions are in use (${inUse.why})`;
   }
 
   const window = await rex.rexWindowAsync(io);
-  const bosunIds = expandBosunIds(bosun);
-  const sessionsByBlock = bosunIds.size ? resolveSessionsForBosun(window, shared, io) : new Map();
+  const inUseIds = expandInUseIds(inUse);
+  const sessionsByBlock = inUseIds.size ? sessionsForInUse(window, shared, io) : new Map();
 
-  if (bosunIds.size && bosunTargetsRex(bosun)) {
+  if (inUseIds.size && inUseOnRex(inUse)) {
     const allTerminals = (window.spaces ?? []).flatMap((s) =>
       (s.tabs ?? []).flatMap((t) => t.terminals ?? [])
     );
-    const located = allTerminals.some((t) =>
-      matchesBosun(t, sessionsByBlock.get(t.pane), bosunIds)
-    );
+    const located = allTerminals.some((t) => isInUse(t, sessionsByBlock.get(t.pane), inUseIds));
 
     if (!located) {
       process.exitCode = 1;
 
-      return "refused: cannot locate Bosun's active pane in this window";
+      return "refused: cannot find the in-use session's pane in this window";
     }
   }
 
@@ -626,8 +624,8 @@ async function rexClose(argv, shared, io) {
       continue;
     }
 
-    if (matchesBosun(found.terminal, sessionsByBlock.get(found.block), bosunIds)) {
-      out.push(`refused ${canonical}: Bosun is on it; move Bosun first`);
+    if (isInUse(found.terminal, sessionsByBlock.get(found.block), inUseIds)) {
+      out.push(`refused ${canonical}: in use (protect hook); leave it open`);
       continue;
     }
 
@@ -744,7 +742,7 @@ function rexFocus(argv, io) {
 /**
  * `herd tidy` on Rex: plan only (single `rexWindowAsync` read). Rex can't say which tab its app
  * shows, has no pins and no lineage, so every candidate is skipped for what can't be confirmed,
- * and `--apply` refuses. A clean plan run exits 0 unless Bosun lookup failed or usage was bad.
+ * and `--apply` refuses. A clean plan run exits 0 unless the protect hook failed or usage was bad.
  */
 async function rexTidy(argv, shared, io) {
   if (argv.includes('--apply')) {
@@ -752,9 +750,9 @@ async function rexTidy(argv, shared, io) {
   }
 
   const prefetched = await rex.rexWindowAsync(io);
-  const rawBosun =
-    typeof shared.bosunLookup === 'function' ? shared.bosunLookup() : { ok: true, ids: [] };
-  const bosun = rawBosun.ok ? { ok: true, ids: [...expandBosunIds(rawBosun)] } : rawBosun;
+  const rawInUse =
+    typeof shared.protectedLookup === 'function' ? shared.protectedLookup() : { ok: true, ids: [] };
+  const inUse = rawInUse.ok ? { ok: true, ids: [...expandInUseIds(rawInUse)] } : rawInUse;
   const tidyIo = {
     backend: 'rex',
     window: () => prefetched,
@@ -765,7 +763,7 @@ async function rexTidy(argv, shared, io) {
     heldWork: () => "can't read held work on rex",
     lastPrompt: (row, since) => shared.lastPromptOf(row.path, since),
     focus: () => ({ ok: false, why: PERMANENT_REX_FOCUS_WHY }),
-    bosun: () => bosun,
+    inUse: () => inUse,
     act: () => {
       throw new Error('tidy acts on nothing on rex');
     },
@@ -774,7 +772,7 @@ async function rexTidy(argv, shared, io) {
   };
   const { text, failed } = shared.tidyReport(argv, tidyIo);
   const usageError = text.startsWith('usage:');
-  const badArg = failed && (usageError || !bosun.ok);
+  const badArg = failed && (usageError || !inUse.ok);
 
   if (badArg) {
     process.exitCode = 1;
