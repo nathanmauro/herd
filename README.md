@@ -112,8 +112,16 @@ Session rows, snapshots and transcripts can contain project names, paths and pro
 
 ## Around Herd
 
-- [Rex App](https://github.com/nathanmauro/rex-app) brings Rex and Herdr sessions to another device.
-- [Salvo](https://github.com/nathanmauro/salvo) turns sessions into a solar system. Try its fictional
-  cleanup sequence or connect it to Herd for a live view.
+- **Away from your desk?** [Rex App](https://github.com/nathanmauro/rex-app) lets you read and
+  answer Rex and Herdr sessions from a phone, tablet or second Mac. It uses its own bridge.
+- **Want to see Tidy in motion?** [Salvo](https://github.com/nathanmauro/salvo) turns sessions
+  into a solar system. Its offline demo sends old sessions into a black hole.
+- **Picking up yesterday’s work?** [turnfold](https://github.com/nathanmauro/turnfold) reads the
+  commands and output in your transcripts. [Black Box](https://github.com/nathanmauro/black-box)
+  keeps the decisions and handoffs you want the next agent to find.
+
+The [Agent Field Manual](https://github.com/nathanmauro/agent-field-manual) explains how I
+coordinate agents. Its [sample handoff](https://github.com/nathanmauro/agent-field-manual/blob/main/examples/durable-handoff/handoff.md)
+shows what to leave behind when a session ends.
 
 [CLI guide](docs/cli.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE)
