@@ -115,6 +115,9 @@ Session rows, snapshots and transcripts can contain project names, paths and pro
   answer Rex and Herdr sessions from a phone, tablet or second Mac. It uses its own bridge.
 - **Want to see Tidy in motion?** [Salvo](https://github.com/nathanmauro/salvo) turns sessions
   into a solar system. Its offline demo sends old sessions into a black hole.
+- **Wondering why `--expect-session` exists?** The field manual's
+  [reply race](https://github.com/nathanmauro/agent-field-manual/tree/main/examples/reply-race)
+  replays six offline cases where a reply meets a tab that changed owner.
 - **Picking up yesterday’s work?** [turnfold](https://github.com/nathanmauro/turnfold) reads the
   commands and output in your transcripts. [Black Box](https://github.com/nathanmauro/black-box)
   keeps the decisions and handoffs you want the next agent to find.
@@ -123,4 +126,5 @@ The [Agent Field Manual](https://github.com/nathanmauro/agent-field-manual) expl
 coordinate agents. Its [sample handoff](https://github.com/nathanmauro/agent-field-manual/blob/main/examples/durable-handoff/handoff.md)
 shows what to leave behind when a session ends.
 
-[CLI guide](docs/cli.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE)
+[CLI guide](docs/cli.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE) ·
+[Notes and measurements](https://nathanmauro.io)
