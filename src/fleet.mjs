@@ -382,6 +382,8 @@ export function tidyPlan(rows, options = {}) {
   const { lineage = null, away = false, self = null, inUse = null, stop = [] } = options;
   const { staleDays = 3, now = Date.now(), only = null, backend = 'herdr' } = options;
   const { auto = false, autoMax = AUTO_MAX, budget = Infinity, readByName = false } = options;
+  // Settle first: what passes is put away, and only a tab settled `settleMs` closes.
+  const { settleMs = null, settledLog = new Map() } = options;
   const herdCmd = backend && backend !== 'herdr' ? `herd --backend ${backend}` : 'herd';
 
   const candidates = rows.filter((r) => r.superseded && isAgent(r) && !isExited(r));
@@ -409,17 +411,18 @@ export function tidyPlan(rows, options = {}) {
     }
   }
 
-  const allowed = auto ? withinRunLimit(passing, Math.min(autoMax, budget), verdicts) : passing;
-  const gated = away ? sharedTabsHeld(rows, allowed, verdicts) : allowed;
-  const addresses = gated.map((r) => r.address);
-  // Away hides a tab too, so a working or needs-you predecessor stays in sight either way.
-  const plan = away
-    ? awayPlan(rows, addresses, { working: false, self, inUse })
-    : closePlan(rows, addresses, { self, inUse, countViews: true });
-
-  for (const [address, verdict] of verdictsOf(plan, away ? 'away' : 'close')) {
-    verdicts.set(address, verdict);
-  }
+  const limits = { auto, max: autoMax, budget };
+  const settling = settleMs !== null && !away;
+  const { plan, noticed } = settling
+    ? settleFirstPlan(rows, passing, verdicts, {
+        ...limits,
+        settleMs,
+        settledLog,
+        now,
+        self,
+        inUse,
+      })
+    : directPlan(rows, passing, verdicts, { ...limits, away, self, inUse });
 
   const entryOf = (r) => tidyEntry(r, verdicts.get(r.address));
   const chained = candidates.filter((r) => r.lineage);
@@ -434,8 +437,10 @@ export function tidyPlan(rows, options = {}) {
   const { idle, leftOut } = idleOf(rows, staleDays, now, herdCmd);
 
   return {
-    mode: away ? 'away' : 'close',
+    mode: settling ? 'settle' : away ? 'away' : 'close',
     auto,
+    settleHours: settling ? settleMs / HOUR_MS : null,
+    noticed,
     staleDays,
     stopped: stop,
     notActed: notActedOf(only, verdicts),
@@ -449,9 +454,134 @@ export function tidyPlan(rows, options = {}) {
   };
 }
 
-const ACTS = new Set(['close', 'away']);
+// Close what passes, or put it away with `away`: tidy as it was before settle-first.
+function directPlan(rows, passing, verdicts, { auto, max, budget, away, self, inUse }) {
+  const allowed = auto ? withinRunLimit(passing, Math.min(max, budget), verdicts) : passing;
+  const gated = away ? sharedTabsHeld(rows, allowed, verdicts) : allowed;
+  const addresses = gated.map((r) => r.address);
+  // Away hides a tab too, so a working or needs-you predecessor stays in sight either way.
+  const plan = away
+    ? awayPlan(rows, addresses, { working: false, self, inUse })
+    : closePlan(rows, addresses, { self, inUse, countViews: true });
 
-const DONE = new Set(['closed', 'put away']);
+  setVerdicts(verdicts, verdictsOf(plan, away ? 'away' : 'close'));
+
+  return { plan, noticed: [] };
+}
+
+/**
+ * Settle first: a passing tab still in the lists is settled; a settled one closes once it has
+ * stayed settled, with nothing moving in it, for `settleMs`. A tab herd settled that the user
+ * brought back stays until it moves again. A tab first seen settled by hand starts its clock
+ * then (`noticed`, for the caller to record).
+ */
+function settleFirstPlan(rows, passing, verdicts, options) {
+  const { auto, max, budget, settleMs, settledLog, now, self, inUse } = options;
+  const toSettle = [];
+  const toClose = [];
+  const noticed = [];
+
+  for (const row of passing) {
+    const entry = settleEntryOf(row, settledLog);
+    const why = row.settled
+      ? settledRefusal(row, entry, { settleMs, now })
+      : broughtBackRefusal(row, entry);
+
+    if (row.settled && !entry) {
+      noticed.push(row);
+    }
+
+    if (why) {
+      verdicts.set(row.address, { action: 'skip', why });
+    } else if (row.settled) {
+      toClose.push(row);
+    } else {
+      toSettle.push(row);
+    }
+  }
+
+  const settleNow = auto ? withinRunLimit(toSettle, max, verdicts) : toSettle;
+  const closeNow = auto ? withinRunLimit(toClose, Math.min(max, budget), verdicts) : toClose;
+  const settleGated = sharedTabsHeld(rows, settleNow, verdicts).map((r) => r.address);
+  const settle = awayPlan(rows, settleGated, { working: false, self, inUse });
+  const close = closePlan(
+    rows,
+    closeNow.map((r) => r.address),
+    { self, inUse, countViews: true }
+  );
+
+  setVerdicts(verdicts, verdictsOf(settle, 'settle'));
+  setVerdicts(verdicts, verdictsOf(close, 'close'));
+
+  const plan = {
+    steps: [...settle.steps, ...close.steps],
+    refused: [...settle.refused, ...close.refused],
+  };
+
+  return { plan, noticed: noticed.map(noticedOf) };
+}
+
+const HOUR_MS = 60 * 60 * 1000;
+
+// The ledger's newest settle for this tab, when it was the same session's.
+function settleEntryOf(row, settledLog) {
+  const entry = settledLog.get(row.tabId);
+
+  if (!entry) {
+    return null;
+  }
+
+  const sameSession = !entry.session || !row.session || entry.session === row.session;
+
+  return sameSession ? entry : null;
+}
+
+// A settled tab closes once it has been settled, and quiet, for `settleMs`.
+function settledRefusal(row, entry, { settleMs, now }) {
+  const hours = `${Math.round((settleMs / HOUR_MS) * 10) / 10}h`;
+
+  if (!entry) {
+    return `settled by hand; closes ${hours} from now if nothing moves`;
+  }
+
+  const quietSince = Math.max(entry.at, row.at || 0);
+
+  if (now - quietSince < settleMs) {
+    const since = ago(quietSince, now);
+    const what = row.at > entry.at ? 'moved' : 'settled';
+
+    return `${what} ${since === 'now' ? 'just now' : `${since} ago`}; closes after ${hours} settled`;
+  }
+
+  return null;
+}
+
+// The user brought back a tab herd settled; it stays in the lists until it moves again.
+function broughtBackRefusal(row, entry) {
+  if (!entry || !(row.at <= entry.at)) {
+    return null;
+  }
+
+  return 'brought back after tidy settled it; stays until it moves again';
+}
+
+const noticedOf = (row) => ({
+  tabId: row.tabId,
+  address: row.address,
+  session: row.session,
+  space: row.space,
+  tab: row.tab,
+});
+
+function setVerdicts(verdicts, from) {
+  for (const [address, verdict] of from) {
+    verdicts.set(address, verdict);
+  }
+}
+
+const ACTS = new Set(['close', 'away', 'settle']);
+
+const DONE = new Set(['closed', 'put away', 'settled']);
 
 /** The most sessions one unattended run closes; the rest wait for the next run. */
 export const AUTO_MAX = 8;
@@ -761,6 +891,10 @@ export function recheckRefusal(before, after, context) {
     return 'on screen in Herdr.app now';
   }
 
+  if (before.settled && !after.settled) {
+    return 'brought back since the plan';
+  }
+
   return promptRefusal(prompt, now);
 }
 
@@ -864,12 +998,16 @@ function idleOf(rows, days, now, herdCmd = 'herd') {
  * done because the re-check before it found something changed.
  */
 export function withOutcomes(report, results) {
-  const done = report.mode === 'away' ? 'put away' : 'closed';
   const byAddress = new Map();
+  const doneOf = new Map();
 
   report.steps.forEach((s, i) => {
+    const settled = report.mode === 'away' ? 'put away' : 'settled';
+    const word = s.command === 'tab.settle' ? settled : 'closed';
+
     for (const address of s.addresses) {
       byAddress.set(address, results[i]);
+      doneOf.set(address, word);
     }
   });
 
@@ -884,7 +1022,7 @@ export function withOutcomes(report, results) {
       return { ...e, outcome: `not done, changed since the plan: ${result.changed}` };
     }
 
-    return { ...e, outcome: result.error ? `failed: ${result.error}` : done };
+    return { ...e, outcome: result.error ? `failed: ${result.error}` : doneOf.get(e.address) };
   };
 
   return {
@@ -913,6 +1051,8 @@ export function tidyCounts(report) {
     alreadyAway: count((e) => e.action === 'already away'),
     notNamed: count((e) => e.action === 'not named'),
     done: count((e) => DONE.has(e.outcome)),
+    settled: count((e) => e.outcome === 'settled'),
+    toSettle: count((e) => e.action === 'settle'),
     failed: count((e) => e.outcome?.startsWith('failed') ?? false),
     changed: count((e) => e.outcome?.startsWith('not done') ?? false),
     exited: report.exited.length,
@@ -946,7 +1086,7 @@ export function tidyLines(report, { applied = false, now = Date.now(), backend =
   }
 
   if (report.read.length) {
-    lines.push('finished, closes once you have seen all of it for 30 minutes');
+    lines.push(readHeader(report));
     lines.push(...report.read.map(entryLine));
   }
 
@@ -982,6 +1122,16 @@ export function tidyLines(report, { applied = false, now = Date.now(), backend =
   return lines;
 }
 
+function readHeader(report) {
+  if (report.mode !== 'settle') {
+    return 'finished, closes once you have seen all of it for 30 minutes';
+  }
+
+  const hours = `${report.settleHours}h`;
+
+  return `finished, settles once you have seen all of it for 30 minutes, closes ${hours} later`;
+}
+
 // Skip reasons with their details folded away, so like skips count together.
 const SKIP_SHAPES = [
   [/\(([a-z ]+?)(:[^)]*)?\)/g, '($1)'],
@@ -991,6 +1141,10 @@ const SKIP_SHAPES = [
   [/^asked by .*/, 'asked by another session'],
   [/^older generations still open: .*/, 'older generations still open'],
   [/^over this run's limit of .*/, "over this run's limit"],
+  [/^(settled|moved) .* ago; closes after (.*) settled$/, 'settled, closes after $2'],
+  [/^settled just now; closes after (.*) settled$/, 'settled, closes after $1'],
+  [/^moved just now; closes after (.*) settled$/, 'settled, closes after $1'],
+  [/^settled by hand; closes .*/, 'settled by hand, clock started'],
 ];
 
 /** "skips: 33 still running work (processes), 9 read under 30 minutes ago", or null. */
@@ -1075,16 +1229,24 @@ function summaryLine(report, applied, backend = 'herdr') {
   const unnamed = c.notNamed ? `, ${c.notNamed} not named` : '';
 
   if (applied) {
-    const verb = report.mode === 'away' ? 'put away' : 'closed';
     const changed = c.changed ? `, changed ${c.changed}` : '';
     const rest = `${changed}, skipped ${c.skipped}${already}${unnamed}`;
-    const did = `${verb} ${c.done}, failed ${c.failed}${rest}`;
+    const did = `${appliedCounts(report.mode, c)}, failed ${c.failed}${rest}`;
     const who = report.auto ? 'tidy --auto' : 'tidy';
 
     return `${who}: ${did} (${scope}); ${tail}.`;
   }
 
   const herdCmd = backend && backend !== 'herdr' ? `herd --backend ${backend}` : 'herd';
+
+  if (report.mode === 'settle') {
+    const counted = `${c.toSettle} to settle, ${c.planned - c.toSettle} to close`;
+    const run = `${herdCmd} tidy --auto --settle-hours ${report.settleHours}`;
+    const next = c.planned ? ` ${run} carries it out.` : '';
+
+    return `tidy plan: ${counted}, ${c.skipped} skipped${unnamed} (${scope}); ${tail}.${next}`;
+  }
+
   const verb = report.mode === 'away' ? 'to put away' : 'to close';
   const run = report.mode === 'away' ? `${herdCmd} tidy --apply --away` : `${herdCmd} tidy --apply`;
   // The exact addresses, so applying acts on this plan and nothing that turned up since.
@@ -1099,6 +1261,15 @@ function summaryLine(report, applied, backend = 'herdr') {
   const counted = `${c.planned} ${verb}, ${c.skipped} skipped${already}${unnamed}`;
 
   return `tidy plan: ${counted} (${scope}); ${tail}.${next}`;
+}
+
+// "closed 3", "put away 2", or "settled 2, closed 1".
+function appliedCounts(mode, c) {
+  if (mode === 'settle') {
+    return `settled ${c.settled}, closed ${c.done - c.settled}`;
+  }
+
+  return `${mode === 'away' ? 'put away' : 'closed'} ${c.done}`;
 }
 
 /**

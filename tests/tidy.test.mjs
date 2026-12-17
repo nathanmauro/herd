@@ -130,7 +130,10 @@ function fake(options = {}) {
   const { prompts = {}, details = {} } = options;
   // Read state and running work of finished current sessions; unread unless a test says so.
   const { readStates = {}, busy = {}, asking = [], closedRecently = 0 } = options;
+  // The settle ledger tidy reads (newest per tab id), or an Error when it can't be read.
+  const { settledBefore = [] } = options;
   const closedLog = [];
+  const settledLog = [];
   // What the re-check before each step reads instead, once planning is done.
   const { later = {} } = options;
   const calls = [];
@@ -169,6 +172,14 @@ function fake(options = {}) {
     },
     closed: (entry) => closedLog.push(entry),
     closedSince: () => closedRecently,
+    settled: (entry) => settledLog.push(entry),
+    settledBook: () => {
+      if (settledBefore instanceof Error) {
+        throw settledBefore;
+      }
+
+      return new Map(settledBefore.map((entry) => [entry.tabId, entry]));
+    },
     asks: (row) => asking.includes(row.address),
     lastPrompt: (row) => {
       const read = now() ? (later.prompts ?? prompts) : prompts;
@@ -188,7 +199,7 @@ function fake(options = {}) {
     now: () => NOW,
   };
 
-  return { io, calls, closedLog };
+  return { io, calls, closedLog, settledLog };
 }
 
 const tidyJson = (argv, io) => JSON.parse(tidyReport([...argv, '--json'], io).text);
@@ -1615,4 +1626,186 @@ test('the pass log groups skips by reason with counts', () => {
 
   assert.match(skips, /still running work \(processes\)/);
   assert.match(skips, /1 read under 30 minutes ago/);
+});
+
+// Settle first (`--settle-hours`): what tidy would close is settled; a settled tab closes later.
+
+const HOUR = 60 * 60000;
+
+// APP with these tab ids settled, and the window the re-check reads the same unless a test says.
+function withSettled(...ids) {
+  const spaces = APP.spaces.map((space) => ({
+    ...space,
+    tabs: space.tabs.map((t) => (ids.includes(t.id) ? { ...t, settled: true } : t)),
+  }));
+
+  return { spaces };
+}
+
+const settleEntry = (tabId, session, hoursAgo) => ({
+  at: NOW - hoursAgo * HOUR,
+  how: 'settled',
+  tabId,
+  session,
+});
+
+const allEntries = (report) => [
+  ...report.chains.flatMap((c) => c.predecessors),
+  ...report.legacy,
+  ...report.read,
+];
+
+const settleEntryOf = (report, address) => allEntries(report).find((e) => e.address === address);
+
+test('--settle-hours settles what --auto would close, and closes nothing yet', () => {
+  const readStates = { t14: readFor(45) };
+  const { io, calls, closedLog, settledLog } = fake({ self: null, readStates });
+  const report = tidyJson(['--auto', '--settle-hours', '4'], io);
+
+  assert.equal(report.mode, 'settle');
+  assert.deepEqual(calls.map(([command]) => command).sort(), Array(5).fill('tab.settle'));
+  assert.deepEqual(calls.map(([, args]) => args.id).sort(), ['tb1', 'tb14', 'tb2', 'tb6', 'tb8']);
+  assert.deepEqual(closedLog, []);
+  assert.deepEqual(settledLog.map((e) => [e.tabId, e.how, e.session]).sort(), [
+    ['tb1', 'settled', 's1'],
+    ['tb14', 'settled', 's14'],
+    ['tb2', 'settled', 's2'],
+    ['tb6', 'settled', 's6'],
+    ['tb8', 'settled', 's8'],
+  ]);
+  assert.equal(settleEntryOf(report, 't14').outcome, 'settled');
+  assert.equal(report.counts.settled, 5);
+});
+
+test('a tab tidy settled closes once it has stayed settled the whole time', () => {
+  const app = withSettled('tb1', 'tb2');
+  const settledBefore = [settleEntry('tb1', 's1', 5), settleEntry('tb2', 's2', 1)];
+  const { io, calls, closedLog } = fake({ app, settledBefore });
+  const report = tidyJson(['--auto', '--settle-hours', '4'], io);
+
+  assert.ok(calls.some(([command, args]) => command === 'tab.close' && args.id === 'tb1'));
+  assert.ok(!calls.some(([, args]) => args.id === 'tb2'));
+  assert.equal(settleEntryOf(report, 't1').outcome, 'closed');
+  assert.equal(settleEntryOf(report, 't2').why, 'settled 1h ago; closes after 4h settled');
+  assert.deepEqual(
+    closedLog.map((e) => e.address),
+    ['t1']
+  );
+});
+
+test('a settled tab that moved since it was settled starts its clock again', () => {
+  const readStates = { t14: readFor(45) };
+  const app = withSettled('tb14');
+  // Settled two days ago; its session last moved a day ago.
+  const settledBefore = [settleEntry('tb14', 's14', 48)];
+  const { io, calls } = fake({ app, readStates, settledBefore });
+  const report = tidyJson(['--auto', '--settle-hours', '30'], io);
+
+  assert.ok(!calls.some(([, args]) => args.id === 'tb14'));
+  assert.equal(settleEntryOf(report, 't14').why, 'moved 24h ago; closes after 30h settled');
+});
+
+test('a tab tidy settled that the user brought back stays until it moves again', () => {
+  const settledBefore = [settleEntry('tb1', 's1', 2), settleEntry('tb14', 's14', 48)];
+  const readStates = { t14: readFor(45) };
+  const { io, calls } = fake({ settledBefore, readStates });
+  const report = tidyJson(['--auto', '--settle-hours', '4'], io);
+
+  // t1 hasn't moved since tidy settled it: brought back by hand, left in the lists.
+  assert.ok(!calls.some(([, args]) => args.id === 'tb1'));
+  assert.match(settleEntryOf(report, 't1').why, /^brought back after tidy settled it/);
+
+  // t14 moved after its settle, so it is an ordinary candidate again.
+  assert.ok(calls.some(([command, args]) => command === 'tab.settle' && args.id === 'tb14'));
+});
+
+test('a ledger entry from another session in the same tab does not count', () => {
+  const app = withSettled('tb1');
+  const settledBefore = [settleEntry('tb1', 's-other', 9)];
+  const { io, calls, settledLog } = fake({ app, settledBefore });
+  const report = tidyJson(['--auto', '--settle-hours', '4'], io);
+
+  assert.ok(!calls.some(([, args]) => args.id === 'tb1'));
+  assert.match(settleEntryOf(report, 't1').why, /^settled by hand/);
+  assert.deepEqual(
+    settledLog.filter((e) => e.tabId === 'tb1').map((e) => e.how),
+    ['seen settled']
+  );
+});
+
+test('a tab settled by hand starts its clock when tidy first sees it', () => {
+  const app = withSettled('tb1');
+  const { io, calls, settledLog } = fake({ app });
+  const report = tidyJson(['--auto', '--settle-hours', '4'], io);
+
+  assert.ok(!calls.some(([, args]) => args.id === 'tb1'));
+  assert.equal(
+    settleEntryOf(report, 't1').why,
+    'settled by hand; closes 4h from now if nothing moves'
+  );
+  assert.deepEqual(settledLog.find((e) => e.tabId === 'tb1').how, 'seen settled');
+
+  // A preview records nothing.
+  const preview = fake({ app });
+
+  tidyJson(['--settle-hours', '4'], preview.io);
+  assert.deepEqual(preview.settledLog, []);
+});
+
+test('settles still happen when the hourly close budget is spent; closes wait', () => {
+  const app = withSettled('tb1');
+  const settledBefore = [settleEntry('tb1', 's1', 5)];
+  const { io, calls } = fake({ app, settledBefore, closedRecently: 24 });
+  const report = tidyJson(['--auto', '--settle-hours', '4'], io);
+
+  assert.ok(!calls.some(([, args]) => args.id === 'tb1'));
+  assert.match(settleEntryOf(report, 't1').why, /^over this run's limit of 0/);
+  assert.ok(calls.some(([command, args]) => command === 'tab.settle' && args.id === 'tb2'));
+});
+
+test('a settled tab brought back between plan and close is left', () => {
+  const app = withSettled('tb1');
+  const settledBefore = [settleEntry('tb1', 's1', 5)];
+  const { io, calls } = fake({ app, settledBefore, later: { app: APP } });
+  const report = tidyJson(['--auto', '--settle-hours', '4'], io);
+
+  assert.ok(!calls.some(([, args]) => args.id === 'tb1'));
+  assert.match(settleEntryOf(report, 't1').outcome, /brought back since the plan$/);
+});
+
+test('an unreadable settle ledger stops the whole run', () => {
+  const { io, calls } = fake({ settledBefore: new Error('EACCES') });
+  const { failed, text } = tidyReport(['--auto', '--settle-hours', '4'], io);
+
+  assert.equal(failed, true);
+  assert.deepEqual(calls, []);
+  assert.match(text, /^stopped: .*can't read settled\.jsonl \(EACCES\)/m);
+});
+
+test('--settle-hours is for unattended runs and previews only', () => {
+  for (const argv of [
+    ['--settle-hours', '4', '--apply'],
+    ['--settle-hours', '4', '--away'],
+    ['--settle-hours', '0'],
+    ['--settle-hours', 'soon'],
+  ]) {
+    assert.equal(tidyReport(argv, fake().io).failed, true, argv.join(' '));
+  }
+
+  const { text } = tidyReport(['--settle-hours', '4'], fake().io);
+
+  // A preview lists old-by-name tabs too, as tidy's plain preview does.
+  assert.match(text, /^tidy plan: 5 to settle, 0 to close, 1 skipped/m);
+  assert.match(text, /herd tidy --auto --settle-hours 4 carries it out\.$/m);
+});
+
+test('the unattended log keeps settles and the settle-first summary', () => {
+  const app = withSettled('tb1');
+  const settledBefore = [settleEntry('tb1', 's1', 5)];
+  const { io } = fake({ app, settledBefore });
+  const lines = autoLogLines(tidyReport(['--auto', '--settle-hours', '4'], io).text);
+
+  assert.ok(lines.some((line) => /t2 .*->\s+settled$/.test(line)));
+  assert.ok(lines.some((line) => /t1 .*->\s+closed$/.test(line)));
+  assert.match(lines.at(-1), /^tidy --auto: settled 3, closed 1, failed 0/);
 });

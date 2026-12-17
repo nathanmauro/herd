@@ -280,7 +280,9 @@ export function addressesOf(command, argv) {
   }
 
   if (command === 'tidy') {
-    const values = ['--stale-days', '--every'].map((name) => argv.indexOf(name) + 1);
+    const values = ['--stale-days', '--every', '--settle-hours'].map(
+      (name) => argv.indexOf(name) + 1
+    );
 
     return argv.filter((a, i) => !a.startsWith('--') && !values.some((v) => v > 0 && i === v));
   }

@@ -30,6 +30,8 @@ import {
   hidIdleMs,
   readStateOf,
   recordClosed,
+  recordSettled,
+  settledBook,
 } from './cursor.mjs';
 import { hookJson, lineageHook, lineageMap, protectedLookup } from './hooks.mjs';
 import { feed, herdrWindow, liveRows } from './rows.mjs';
@@ -547,6 +549,8 @@ const TIDY_IO = {
   readState: (row, detail, context) => readStateOf(row, detail, context),
   closed: (entry) => recordClosed(entry),
   closedSince: (since) => closedSince(since),
+  settled: (entry) => recordSettled(entry),
+  settledBook: () => settledBook(),
   idle: () => hidIdleMs(run),
   asks: (row) => (row.program === 'claude' ? pendingOf(row.path).asks : false),
   lastPrompt: (row, since) => lastPromptOf(row.path, since),
@@ -671,11 +675,13 @@ export function tidyReport(argv, io = TIDY_IO) {
   const auto = f.has('--auto');
   const apply = f.has('--apply') || auto;
   const named = namedAddresses(argv);
+  const settleHours = numberOption(argv, '--settle-hours', null);
 
-  // Unattended runs close; they never put away, and never take a list someone read back.
+  // Unattended runs never take a list someone read back; settle-first is theirs (or a preview).
   const autoMisused = auto && (away || f.has('--apply') || named.length > 0);
+  const settleMisused = settleHours !== null && (away || f.has('--apply'));
 
-  if (Number.isNaN(staleDays) || autoMisused) {
+  if (Number.isNaN(staleDays) || Number.isNaN(settleHours) || autoMisused || settleMisused) {
     return { text: TIDY_USAGE, failed: true };
   }
 
@@ -685,6 +691,12 @@ export function tidyReport(argv, io = TIDY_IO) {
   const inUse = io.inUse();
   const focus = io.focus();
   const stop = stopsOf({ inUse, focus, lineage, self, apply, auto });
+  const ledger = settleHours === null ? { ok: true, log: new Map() } : settledLogOf(io);
+
+  if (!ledger.ok) {
+    stop.push(ledger.why);
+  }
+
   const rows = io.rows(io.window(), io.sessions(), lineage);
   const backend =
     io.backend ??
@@ -710,6 +722,8 @@ export function tidyReport(argv, io = TIDY_IO) {
     auto,
     readByName: apply && !auto && !only,
     budget: auto ? hourlyBudget(io, now) : Infinity,
+    settleMs: settleHours === null ? null : settleHours * 60 * 60 * 1000,
+    settledLog: ledger.log ?? new Map(),
   });
 
   if (lineage === null && !apply) {
@@ -721,6 +735,7 @@ export function tidyReport(argv, io = TIDY_IO) {
 
   if (apply) {
     report = withOutcomes(report, applySteps(report.steps, checked, io, { lineage, book }));
+    logNoticed(report.noticed, io);
   }
 
   const counts = tidyCounts(report);
@@ -739,10 +754,31 @@ export function tidyReport(argv, io = TIDY_IO) {
 
 const TIDY_USAGE =
   'usage: herd tidy [--apply [ids…]] [--away] [--stale-days N] [--json]\n' +
-  '       herd tidy --auto [--every MINUTES] [--json]';
+  '       herd tidy --auto [--settle-hours N] [--every MINUTES] [--json]';
 
 // Flags that take the next argument as their value.
-const VALUED = ['--stale-days', '--every'];
+const VALUED = ['--stale-days', '--every', '--settle-hours'];
+
+// The settle ledger. Unreadable, it stops the run: an empty ledger would take every tab tidy
+// settled for one settled by hand, and every one it brought back for a fresh candidate.
+function settledLogOf(io) {
+  if (!io.settledBook) {
+    return { ok: true, log: new Map() };
+  }
+
+  try {
+    return { ok: true, log: io.settledBook() };
+  } catch (e) {
+    return { ok: false, why: `can't read settled.jsonl (${e.message})` };
+  }
+}
+
+// Settled tabs tidy first saw put away by hand: their clock starts now.
+function logNoticed(noticed, io) {
+  for (const row of noticed ?? []) {
+    logSettled(row, io, 'seen settled');
+  }
+}
 
 // Addresses after `herd tidy`, without flags or their values.
 function namedAddresses(argv) {
@@ -771,10 +807,13 @@ function applySteps(steps, planned, io, { lineage, book }) {
     }
 
     for (const address of s.addresses) {
-      logClosed(
-        planned.find((r) => r.address === address),
-        io
-      );
+      const row = planned.find((r) => r.address === address);
+
+      if (s.command === 'tab.settle') {
+        logSettled(row, io, 'settled');
+      } else {
+        logClosed(row, io);
+      }
     }
 
     return { error: null };
@@ -804,6 +843,27 @@ function logClosed(row, io) {
     });
   } catch (e) {
     process.stderr.write(`herd: closed ${row.address} but couldn't log it (${e.message})\n`);
+  }
+}
+
+// The ledger of tabs tidy settled (or saw settled), so a later run knows how long each has been.
+function logSettled(row, io, how) {
+  if (!row || !io.settled) {
+    return;
+  }
+
+  try {
+    io.settled({
+      at: io.now(),
+      how,
+      tabId: row.tabId,
+      address: row.address,
+      session: row.session ?? null,
+      space: row.space,
+      tab: row.tab,
+    });
+  } catch (e) {
+    process.stderr.write(`herd: ${how} ${row.address} but couldn't log it (${e.message})\n`);
   }
 }
 
@@ -921,7 +981,7 @@ export function tidy(argv) {
 // A unattended run's log entry: what it closed or failed on, and its summary line. Skips stay
 // out; `herd tidy` shows them on demand.
 export function autoLogLines(text) {
-  const acted = /->\s+(closed|failed|not done)|^stopped:|^tidy --auto:|^skips:/;
+  const acted = /->\s+(closed|settled|put away|failed|not done)|^stopped:|^tidy --auto:|^skips:/;
 
   return text.split('\n').filter((line) => acted.test(line.trim()));
 }

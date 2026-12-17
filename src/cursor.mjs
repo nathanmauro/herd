@@ -273,3 +273,51 @@ function closedAt(line) {
     return -Infinity;
   }
 }
+
+export const settledPath = () => join(stateDir(), 'settled.jsonl');
+
+/**
+ * Appends one settle to settled.jsonl: a tab tidy put away, or one it first saw put away by hand.
+ * { at, tabId, address, session, how: 'settled' | 'seen settled', ... }.
+ */
+export function recordSettled(entry, path = settledPath()) {
+  mkdirSync(dirname(path), { recursive: true });
+  appendFileSync(path, `${JSON.stringify(entry)}\n`);
+}
+
+/**
+ * Each tab's newest settle from settled.jsonl, by tab id. Bad lines are skipped; a missing file
+ * is an empty ledger.
+ */
+export function settledBook(path = settledPath()) {
+  const book = new Map();
+  let text;
+
+  try {
+    text = readFileSync(path, 'utf8');
+  } catch (e) {
+    if (e.code === 'ENOENT') {
+      return book;
+    }
+
+    throw e;
+  }
+
+  for (const line of text.split('\n')) {
+    const entry = jsonOf(line);
+
+    if (entry?.tabId && Number.isFinite(entry.at)) {
+      book.set(entry.tabId, entry);
+    }
+  }
+
+  return book;
+}
+
+function jsonOf(line) {
+  try {
+    return JSON.parse(line);
+  } catch {
+    return null;
+  }
+}

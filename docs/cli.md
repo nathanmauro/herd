@@ -126,6 +126,14 @@ with a process manager rather than a shell. Every close goes to
 `~/.local/state/herd/closed.jsonl` with its session id and transcript, so `herd search` finds
 it and `claude --resume <session>` reopens it.
 
+`herd tidy --auto --settle-hours N` settles first: whatever `--auto` would close is settled
+instead (Herdr's `tab.settle`: out of the lists, still running, back when shown or when an agent
+needs you). A tab closes only after it has stayed settled, with nothing moving in it, for N
+hours. A tab tidy settled that the user brings back stays in the lists until it moves again. A
+tab settled by hand starts its clock when tidy first sees it. Settles go to
+`~/.local/state/herd/settled.jsonl`; closes still go to `closed.jsonl` and count against the
+hourly limit, settles don't. `herd tidy --settle-hours N` without `--auto` previews.
+
 `herd snapshot` saves resumable metadata. `herd restore` previews the launch commands.
 `restore --apply` opens sessions. Review the saved paths and launch arguments first and
 only use snapshots you trust.
