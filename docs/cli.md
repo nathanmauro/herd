@@ -103,36 +103,136 @@ recognize legacy `old→` and `hold→` names for review and refuses to apply th
 [protect hook](#hooks) can name sessions in use, and `close` and `tidy` leave those open.
 
 Apply only after reviewing the plan. Pass the exact addresses you reviewed after `--apply`.
-**Omitting addresses selects every eligible candidate.** Each step rechecks the live tab and
+**Omitting addresses selects every eligible replaced session.** Finished sessions close only by
+address or under `--auto`. Each step rechecks the live tab and
 its panes, status, foreground process, focus and recent activity. A changed candidate is skipped.
 
 ### Read cursor and unattended runs
 
-Herd keeps a read cursor per session in `~/.local/state/herd/cursor.jsonl`: the newest
-transcript row the user has seen. A session is read when nothing in its transcript is newer.
-The cursor moves when `herd ack <t…>` says the user has taken a result in, or when Herdr's
-seen mark provably came after the answer: Herdr bumps a terminal's turn count when a turn
-starts, so a look while it was still working doesn't count. Herd counts the mark only after it
-saw that finished turn unseen, or while the tab is on screen.
+These commands are on `main` and unreleased: `0.1.1` on npm doesn't have them. They need Herdr.
 
-The plan lists finished sessions the user has read. One read for 30 minutes, quiet for 15, with
-no child process or live workflow, passes the same checks as an old session.
+Herd keeps a read cursor per session in `~/.local/state/herd/cursor.jsonl`: the newest transcript
+row that counts as read. A session counts as read when its newest content row is at or behind the
+cursor. Prompts, answers and tool traffic are content. System, summary, API-request and
+permission-mode rows aren't. The cursor moves two ways.
 
-`herd tidy --auto` applies the plan without a read-back: replaced sessions whose lineage record
-says they handed over, and finished sessions read for 30 minutes. It never acts on old tabs
-known by name only, unread, working or needs-you sessions, or agents that exited. It closes at
-most 8 per run. `--every N` repeats it every N minutes, each run in a fresh process; serve it
-with a process manager rather than a shell. Every close goes to
-`~/.local/state/herd/closed.jsonl` with its session id and transcript, so `herd search` finds
-it and `claude --resume <session>` reopens it.
+**By hand.** `herd ack <t…>` moves it to the newest row and sets Herdr's own seen mark. It refuses
+an address that isn't in the window, a session that is still working or blocked, and one whose
+transcript it can't read.
 
-`herd tidy --auto --settle-hours N` settles first: whatever `--auto` would close is settled
-instead (Herdr's `tab.settle`: out of the lists, still running, back when shown or when an agent
-needs you). A tab closes only after it has stayed settled, with nothing moving in it, for N
-hours. A tab tidy settled that the user brings back stays in the lists until it moves again. A
-tab settled by hand starts its clock when tidy first sees it. Settles go to
-`~/.local/state/herd/settled.jsonl`; closes still go to `closed.jsonl` and count against the
-hourly limit, settles don't. `herd tidy --settle-hours N` without `--auto` previews.
+**From Herdr's seen mark.** Herdr bumps a terminal's turn count when a turn starts, so a look while
+the agent was still working doesn't count. Herd uses the mark only after one tidy run noted the
+finished turn unseen and a later run found it seen, with keyboard or mouse input on the Mac at some
+point after the note. The cursor moves only as far as the note, so rows written later stay unread.
+A plain `herd tidy` preview writes these notes and moves the cursor too.
+
+The mark has limits:
+
+- It shows the tab was on screen after the answer finished, and that someone used the Mac after
+  Herd's note. The input can come hours before the look. Flipping past the tab is enough.
+- A session that was on screen at any point after its turn started never has an unseen turn. It
+  stays unread until `herd ack`, and no command lists the sessions waiting for one.
+- If Herd can't read the Mac's idle time, the mark never counts.
+
+#### What keeps a finished session open
+
+The plan lists a finished session once it counts as read, with the reason it closes or stays. Tidy
+goes through these checks in order:
+
+1. **Read for 30 minutes**, from when Herd recorded the cursor. A new prompt or answer makes the
+   session unread again.
+2. **No running work.** Tidy asks `pgrep` for the direct children of the agent's process, and any
+   child is work except the kinds below. A job the agent detached isn't seen. For a Claude session
+   it also reads the transcript, and the files beside it, for a live workflow, a running background
+   agent or scheduled work.
+3. **Your own prompt.** The last prompt must be in the last 8 MB of the transcript. A Claude
+   session whose last prompt another session sent with `herd send` stays open, however old the
+   prompt is, because the result belongs to the sender. Tidy can't tell the sender in a Codex or
+   Antigravity transcript.
+4. **No open question.** A Claude session stays when its last answer ends with a question mark.
+5. **No older generation open** in the same lineage.
+6. **The checks a replaced session gets.** The agent is still the terminal's foreground process,
+   and the session isn't pinned, on screen or named by the protect hook. A pin or a process list
+   that tidy can't read counts against closing.
+
+Three kinds of child process aren't work: Claude Code's git watcher, two helpers Codex starts for
+itself, and MCP servers. Tidy takes a child for an MCP server when its command line has `mcp` with a
+space, `/`, `.`, `_`, `-` or nothing on each side. That is a word match, so `pytest tests/mcp/` and
+`python train_mcp.py` aren't counted as work either. A server whose command line doesn't have the
+word holds its session open. So does any command line that runs over several lines.
+
+A workflow or background agent is live when it has no end record and wrote a file in the last 15
+minutes. Scheduled work is a wakeup whose delay plus 10 minutes hasn't passed, a monitor started in
+the last hour, or any call to CronCreate, RemoteTrigger or a tool with "subscribe" in its name,
+cancelled or not. Tidy looks for these in the last 8 MB of the transcript.
+
+Tidy doesn't see text typed into a session and not sent.
+
+#### Unattended runs
+
+`herd tidy --auto` applies the plan with nobody reading it back. It closes two kinds of session:
+
+- finished sessions that pass the checks above
+- replaced sessions whose lineage record says they handed over and that haven't moved for 30
+  minutes. Whether you read the last answer isn't checked, and neither is running work unless the
+  record says the session is holding some.
+
+It never acts on tabs that are old by name only, on working or needs-you sessions, or on agents
+that exited. It closes at most 8 sessions per run, the least recently active first, and 24 in any 60
+minutes, counted from `closed.jsonl`. If it can't read that file it closes none.
+
+Like `--apply`, it needs a [lineage hook](#hooks). To close only finished sessions, use one that
+reports no lineage. Put this in `~/.config/herd/hooks.json`:
+
+```json
+{ "lineage": ["/bin/sh", "-c", "echo '{}'"] }
+```
+
+With that hook `--auto` never closes a session as replaced. It also lets a bare `herd tidy --apply`
+close tabs named `old→` on their name alone, so pass addresses to `--apply`.
+
+A run that can't read the lineage hook, the protect hook or which tab is on screen prints a
+`stopped:` line and closes nothing.
+
+Right before each close, tidy reads the window again. It skips the session if its tab, panes,
+status, foreground program or session changed, if it is on screen, or if it got a new prompt. For a
+finished session it repeats the read and running-work checks. It doesn't read the pin or the hooks
+again.
+
+No command previews exactly what `--auto` will do. A plain `herd tidy` leaves out the limits and
+the extra checks on replaced sessions. To close one read session yourself, name it:
+`herd tidy --apply t19`. A bare `--apply` leaves read sessions alone.
+
+`--every N` runs it again N minutes after each run ends, from 1 to 1440, each time in a fresh
+process with a 5-minute timeout. Serve it with a process manager so it outlives your shell. The
+first run only looks. So does a run that starts more than two intervals after the previous one
+started, which is what happens after a sleep. The 30 minutes and the settle hours keep counting
+while the Mac sleeps, so a tab can close one interval after you wake it.
+
+#### Settle first
+
+`herd tidy --auto --settle-hours N` settles what `--auto` would close (Herdr's `tab.settle`: out of
+the lists, still running, back when shown or when an agent needs you). A tab closes once it is N
+hours since tidy logged the settle and since the session last moved, if it is settled then and still
+passes every check.
+
+- A session that shares its tab with a pane that stays is left open.
+- A tab you bring back stays in the lists until its session moves again.
+- A tab you settled by hand is closed the same way. Its clock starts at the first `--auto
+--settle-hours` run that finds it passing. Plain `--auto` doesn't wait for a settled tab.
+- Settles don't count against the hourly limit, so one run can settle 8 sessions and close 8.
+
+`herd tidy --settle-hours N` without `--auto` previews.
+
+#### The logs
+
+Tidy appends each close it makes to `~/.local/state/herd/closed.jsonl` with the session id, the
+transcript path and how it came to count as read. Finished sessions have their working directory
+too. Claude and Codex entries carry a resume command, `claude --resume <session>` or
+`codex resume <session>`. Run it from that directory. Antigravity entries have no command. Settles
+go to `settled.jsonl` beside it. `herd close` writes to neither. A close doesn't
+delete the transcript, and `herd search` finds it while it is a plain `.jsonl` file. Codex can later
+compress its own to `.jsonl.zst`, which search doesn't read and the logged path doesn't name.
 
 `herd snapshot` saves resumable metadata. `herd restore` previews the launch commands.
 `restore --apply` opens sessions. Review the saved paths and launch arguments first and
@@ -150,6 +250,9 @@ only use snapshots you trust.
 
 Keep these files and raw command output private. A local send log can include the entire
 message. Snapshots and detailed terminal inspections may include launch arguments.
+`~/.local/state/herd` also holds the read cursor and tidy's close and settle logs. All three have
+session ids. The logs add space and tab names, and the close log has transcript paths and working
+directories. Herd never trims these files.
 `overview` leaves paths, arguments and transcript text out of its five session fields.
 Space and tab titles can still identify a project.
 

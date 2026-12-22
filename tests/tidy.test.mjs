@@ -1256,6 +1256,28 @@ test('--auto closes a read session and logs it so it can be found and resumed', 
   assert.equal(closedLog.find((e) => e.address === 't1').why, 'replaced');
 });
 
+test('a lineage hook that prints {} is enough for --auto to close a read session', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'herd-guard-'));
+
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const hook = join(dir, 'no-lineage');
+
+  writeFileSync(hook, "#!/bin/sh\necho '{}'\n");
+  chmodSync(hook, 0o755);
+
+  const lineage = lineageMap({ argv: [hook] });
+  const { io, closedLog } = fake({ lineage, readStates: { t14: readFor(45) } });
+  const report = tidyJson(['--auto'], io);
+
+  assert.deepEqual(report.stopped, []);
+  // Nothing closes as replaced, not even the tab named old→.
+  assert.deepEqual(
+    closedLog.map((e) => [e.address, e.why]),
+    [['t14', 'finished and read']]
+  );
+});
+
 test('a read session that moved on between plan and close is left', () => {
   const readStates = { t14: readFor(45) };
   const later = { readStates: { t14: { read: false, since: null, why: 'unread: it moved on' } } };
@@ -1600,6 +1622,39 @@ test('MCP servers and Codex helpers are plumbing; any other child is work', (t) 
     busyWorkOf(row, { foreground: { pid: 42 } }, tools(`${listing.trimEnd()}\n9 node train.mjs`)),
     'processes: node'
   );
+});
+
+// 2026-12-21: a child started as `python3 -c` with a script of several lines read as one process
+// per line in the unattended log, each named for a line of the script ("for", "if", "EOF").
+test('a command line that runs over several lines is one child, and never plumbing', (t) => {
+  const box = scratch(t);
+  const row = { address: 't1', session: 's1', path: null, program: 'codex' };
+  const detail = { foreground: { pid: 42 } };
+  const pgrep = (text) => box.script('pgrep', `cat <<'EOF2'\n${text}\nEOF2`);
+  const tools = (text) => ({ lineage: () => null, pgrep: pgrep(text), projects: box.dir });
+
+  const script = [
+    '7 python3 -c import time',
+    'for row in rows:',
+    '    if row.get("content"):',
+    '        time.sleep(6)',
+  ].join('\n');
+
+  assert.equal(busyWorkOf(row, detail, tools(script)), 'processes: python3');
+  assert.equal(
+    busyWorkOf(row, detail, tools(`${script}\n9 node train.mjs`)),
+    'processes: python3, node'
+  );
+
+  // On one line this is an MCP server; a script that only starts like one is still work.
+  assert.equal(busyWorkOf(row, detail, tools('7 node mcp-server.mjs')), null);
+  assert.equal(
+    busyWorkOf(row, detail, tools('7 python3 -c import mcp\nrun_training()')),
+    'processes: python3'
+  );
+
+  // A listing that doesn't start with a pid can't be read, and unreadable counts as work.
+  assert.equal(busyWorkOf(row, detail, tools('for row in rows:')), "can't read its processes");
 });
 
 test('a wakeup is pending until its delay has passed; a stop or a fired one is not', (t) => {

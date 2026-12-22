@@ -263,11 +263,39 @@ function childrenOf(pid, pgrep = 'pgrep') {
     return e.status === 1 ? [] : null;
   }
 
-  return out
-    .split('\n')
-    .map((line) => line.trim().replace(/^\d+\s+/, ''))
-    .filter((command) => command && !isSessionPlumbing(command))
-    .map((command) => basename(command.split(/\s+/)[0]) || '?');
+  const children = childCommands(out);
+
+  if (!children) {
+    return null;
+  }
+
+  // A command line that runs over several lines is a script someone wrote, never plumbing.
+  return children
+    .filter((child) => child.lines > 1 || !isSessionPlumbing(child.command))
+    .map((child) => basename(child.command.split(/\s+/)[0]) || '?');
+}
+
+const CHILD_START = /^\s*\d+\s+(\S.*)$/;
+
+// pgrep's listing as one entry per child: its command line's first line and how many lines it
+// spans. A command line can carry newlines (a `python3 -c` script, a heredoc), and its later
+// lines are not more children. Null when the listing doesn't start with a pid.
+function childCommands(listing) {
+  const children = [];
+
+  for (const line of listing.split('\n')) {
+    const start = CHILD_START.exec(line);
+
+    if (start) {
+      children.push({ command: start[1].trim(), lines: 1 });
+    } else if (line.trim() && !children.length) {
+      return null;
+    } else if (line.trim()) {
+      children.at(-1).lines += 1;
+    }
+  }
+
+  return children;
 }
 
 // The wrapper Claude Code starts about five seconds after launch, in every session in a git
@@ -282,8 +310,8 @@ const GIT_WATCHER = new RegExp(
 /** Whether a child's command line is Claude Code's git watcher, not work the session holds. */
 export const isClaudeGitWatcher = (command) => GIT_WATCHER.test(command);
 
-// A stdio MCP server: `mcp` as its own word in the command line (mcp-remote, jobscout_mcp.stdio,
-// ./mcp/server.mjs, "computer-history mcp"). Started with the session, alive as long as it is.
+// A stdio MCP server: `mcp` as its own word in the command line (mcp-remote, weather_mcp.stdio,
+// ./mcp/server.mjs, "notes mcp"). Started with the session, alive as long as it is.
 const MCP_SERVER = /(^|[\s/._-])mcp([\s/._-]|$)/i;
 
 // Codex CLI's own helpers: its code-mode host and the node REPL Codex.app ships for it.

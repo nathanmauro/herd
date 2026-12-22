@@ -99,6 +99,7 @@ Herd never automatically resends an unconfirmed message.
 | Focus                                     | Requires Rex.app Remote Control | Yes                       | —                   |
 | Snapshot and restore                      | Yes                             | Yes                       | —                   |
 | Tidy                                      | Preview                         | Preview and guarded apply | —                   |
+| Mark read, unattended tidy                | —                               | On `main`, unreleased     | —                   |
 
 Run `herd --backend herdr tidy` for a cleanup plan. An idle tab can still hold important work.
 Herd looks for evidence that a session has been superseded, explains what it would keep and
@@ -108,6 +109,63 @@ rechecks each candidate before acting. Applying a plan requires a [lineage hook]
 **Local data matters.** Rex and Herdr sends store the message body locally for explicit retries.
 Session rows, snapshots and transcripts can contain project names, paths and prompts.
 [See what Herd reads and writes](docs/cli.md#local-data) before sharing output.
+
+## Close what you've read
+
+**On `main`, unreleased.** `0.1.1` on npm doesn't have this part, so the commands here run from a
+source checkout. It needs Herdr, the default backend, and a [lineage hook](docs/cli.md#hooks): a
+program that tells Herd which sessions a newer one has replaced. To close only finished sessions,
+paste in the guide's [one-line hook](docs/cli.md#unattended-runs), which reports none.
+
+Idle time can't tell Herd which finished sessions to close, because an idle tab can hold an answer
+you haven't read. So Herd keeps a read cursor for each session: the newest line of its transcript
+that counts as read. A finished session becomes a candidate only when nothing in its transcript is
+newer than that.
+
+```sh
+node src/herd.mjs tidy                  # List each candidate, and why it would close or stay
+node src/herd.mjs ack t19               # Count the session at address t19 as read
+node src/herd.mjs tidy --auto           # Close what passes the checks, with nobody watching
+node src/herd.mjs tidy --auto --every 5 # Repeat 5 minutes after each run; the first closes nothing
+```
+
+A plain `tidy` closes nothing, but it does update the read cursor. Add `--settle-hours 4` to an
+`--auto` command to take a tab out of Herdr's lists first. Its session keeps running, and the tab
+closes after 4 hours with no activity in the session.
+
+`herd ack` moves the cursor by hand. The Herdr app can move it too, because it marks an agent's turn
+as seen when its tab is on screen. A glance while the agent is still working counts there, before
+there is an answer. So Herd trusts the mark only when one tidy run found the finished turn unseen, a
+later run finds it seen, and someone used the keyboard or mouse after the first run. That shows the
+tab was on screen after the answer. It doesn't show you read it. A session you watched finish was
+never unseen, so it waits for `herd ack`.
+
+A session that counts as read stays open for 30 more minutes. Among other checks, it also stays
+while:
+
+- it's pinned or on screen
+- its agent has a child process that looks like a job. MCP servers don't count.
+- a workflow, background agent or scheduled wakeup is pending (Claude only)
+- its last answer ends with a question mark (Claude only)
+- its last prompt came from another session through `herd send` (Claude only)
+
+If your hook reports replaced sessions, `--auto` closes those too, once the hook says their work was
+handed over and they've been quiet for 30 minutes. It doesn't check that you read their last answer.
+
+Herd can't see text you typed and haven't sent. It closes at most 8 sessions a run and 24 an hour,
+and logs each one with its transcript path. For Claude and Codex the log has a resume command too.
+
+I've run this as a service on my own Mac since December 13, 2026, every 5 minutes, with
+`--settle-hours 4` since December 17. By the end of December 21 (UTC) it had closed 146 sessions:
+72 Claude, 37 Codex and 37 Antigravity. Of those, 126 counted as read from Herdr's mark and 18 from
+`herd ack`. The other 2 had been replaced by a newer session. The rules changed while it ran, so
+the counts cover more than one version of them.
+
+I don't know how many of the 146 I'd have kept open. The nearest check I have is whether I picked
+one back up, which would add a dated line to its transcript after the close. None of the 146 has one.
+
+The [CLI guide](docs/cli.md#read-cursor-and-unattended-runs) goes through the checks in order and
+says what each one can't see. The tests are in [tests/tidy.test.mjs](tests/tidy.test.mjs).
 
 ## Around Herd
 
