@@ -12,22 +12,30 @@ jobs:
   test:
     runs-on: macos-15
     timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        node: [22, 24]
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: ${{ matrix.node }}
-          package-manager-cache: false
       - name: Install ripgrep for transcript search
         run: command -v rg || brew install ripgrep
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
+
+      # Both versions share one job, so a push needs one macOS runner instead of two.
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          package-manager-cache: false
       - run: npm test
       - run: npm run test:package
+
+      - uses: actions/setup-node@v6
+        if: ${{ !cancelled() }}
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm test
+        if: ${{ !cancelled() }}
+      - run: npm run test:package
+        if: ${{ !cancelled() }}
       - run: git diff --exit-code
