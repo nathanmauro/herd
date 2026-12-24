@@ -327,6 +327,21 @@ test('a send held past its limit fails, still with nothing typed', (t) => {
   assert.equal(callsOf(result).filter((c) => c[0] === 'send').length, 1);
 });
 
+test('a send that expires on an unreadable session says so, not that a dialog stayed open', (t) => {
+  const result = fixture(t, 'picker', 'claude', ['--expect-session', id]);
+
+  writeFileSync(result.env.FREE, '');
+  writeFileSync(pidRecord(result), '{}');
+
+  const args = ['sends', '--deliver-held', '--once'];
+  const drained = herdIn(result, args, { HERD_HELD_MAX_MS: '0' });
+  const last = outbox(result).at(-1);
+
+  assert.match(drained.stdout, /expired  t7/);
+  assert.match(last.evidence, /could not read which session t7 holds.*nothing was typed/);
+  assert.doesNotMatch(last.evidence, /dialog/);
+});
+
 test('--force passes through to hc, which types into the dialog', (t) => {
   const result = fixture(t, 'blocked', 'claude', ['--force']);
 

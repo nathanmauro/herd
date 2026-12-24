@@ -79,7 +79,7 @@ herd --backend herdr send --expect-session "$session" "$address" -- "$message"
 was attempted, `queued` means input is waiting and `accepted` means a matching intake was
 observed. `held` means a Herdr target had a dialog open, such as a question picker: nothing
 was typed, and a background drainer types the message once the dialog closes (it fails after
-24 hours). Never resend a held message. `herd sends --ack <send-id>` cancels one, unless Herd is
+24 hours, and says what it was still waiting for). Never resend a held message. `herd sends --ack <send-id>` cancels one, unless Herd is
 already typing it. A timeout can leave a delivery uncertain. Check the
 conversation before choosing
 `herd resend <send-id>`. T3 checks the thread directly and keeps no entry in this log.

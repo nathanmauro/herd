@@ -104,13 +104,44 @@ function runAs(run, terminal) {
   return (file, args, timeout, options = {}) => run(file, args, timeout, { ...options, env });
 }
 
+// What an expired send was still waiting for, from one last look.
+function stuckOn({ target, expected }, run) {
+  const probed = probeHerdr(target, run);
+
+  if (!probed) {
+    return `hc could not read ${target}`;
+  }
+
+  if (probed.gone) {
+    return `${target} is gone`;
+  }
+
+  if (probed.detail.status?.state === 'blocked') {
+    return `${target} never closed its dialog`;
+  }
+
+  if (expected && !readableSession(target, probed.detail)) {
+    return `herd could not read which session ${target} holds, to check it is ${expected}`;
+  }
+
+  return `${target} was never ready for it`;
+}
+
+function readableSession(address, detail) {
+  try {
+    return localSession(address, detail)?.id ?? null;
+  } catch {
+    return null;
+  }
+}
+
 // One look at one held send: deliver it, leave it, or settle it. Returns what happened.
 async function release(held, run, now) {
   const address = held.target;
 
   if (now - Date.parse(held.at) > HELD_MAX_MS) {
     const hours = Math.round(HELD_MAX_MS / 3600000);
-    const why = `held ${hours} h and ${address} never closed its dialog; nothing was typed`;
+    const why = `held ${hours} h and ${stuckOn(held, run)}; nothing was typed`;
 
     markSend(held.id, 'failed', why, { refused: true });
 
