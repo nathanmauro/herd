@@ -163,10 +163,12 @@ goes through these checks in order:
    that tidy can't read counts against closing.
 
 Three kinds of child process aren't work: Claude Code's git watcher, two helpers Codex starts for
-itself, and MCP servers. Tidy takes a child for an MCP server when its command line has `mcp` with a
-space, `/`, `.`, `_`, `-` or nothing on each side. That is a word match, so `pytest tests/mcp/` and
-`python train_mcp.py` aren't counted as work either. A server whose command line doesn't have the
-word holds its session open. So does any command line that runs over several lines.
+itself and its computer use client, and MCP servers. Tidy goes by the name of the program, script,
+module or package a child runs: `npx mcp-remote`, `npx @example/weather-mcp`, `node mcp-server.mjs`
+and `python -m weather_mcp.stdio` are servers. A folder name or an argument doesn't count, so a job in
+`/code/weather-mcp` is work. Anything tidy can't place is work too. That includes real servers such as
+`node ./mcp/server.mjs`, which hold their session open, and any command line that runs over several
+lines.
 
 A workflow or background agent is live when it has no end record and wrote a file in the last 15
 minutes. Scheduled work is a wakeup whose delay plus 10 minutes hasn't passed, a monitor started in

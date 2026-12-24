@@ -310,14 +310,59 @@ const GIT_WATCHER = new RegExp(
 /** Whether a child's command line is Claude Code's git watcher, not work the session holds. */
 export const isClaudeGitWatcher = (command) => GIT_WATCHER.test(command);
 
-// A stdio MCP server: `mcp` as its own word in the command line (mcp-remote, weather_mcp.stdio,
-// ./mcp/server.mjs, "notes mcp"). Started with the session, alive as long as it is.
-const MCP_SERVER = /(^|[\s/._-])mcp([\s/._-]|$)/i;
+// The name of a stdio MCP server: mcp, mcp-remote, mcp-server, weather_mcp.stdio. A name that only
+// mentions mcp (train_mcp, mcp-migrate) may be a job.
+const SERVER_NAME = /^mcp$|(^|[-_.])mcp[-_.]?(server|stdio|remote|proxy|bridge)$/i;
 
-// Codex CLI's own helpers: its code-mode host and the node REPL Codex.app ships for it.
+// A package is published under its name, so there "weather-mcp" and "mcp-server-git" count too.
+const SERVER_PACKAGE = /[-_]mcp$|^mcp[-_]server[-_]/i;
+
+// How a package runner's command line starts, up to the package. Any other option before it could
+// take a value, which would then read as the package.
+const PACKAGE_RUN = /^(?:\S*\/)?(?:npx|bunx|uvx|npm exec|uv run)(?: (?:-y|--yes|--))* (\S+)/;
+const MODULE_RUN = /^(?:\S*\/)?python[\d.]* -m (\S+)/i;
+const SCRIPT_RUN = /^(?:\S*\/)?(?:node|bun|python[\d.]*) ([^\s-]\S*)/i;
+
+// A script has an extension, or lies in a bin folder; anything else may be a folder's name.
+const SCRIPT_FILE = /\.(?:[cm]?[jt]s|py)$|\/\.?bin\/[^/]+$/;
+
+/**
+ * Whether a command line runs a stdio MCP server, going by the name of the program, script, module
+ * or package it runs. A folder name or an argument with mcp in it says nothing: a job in
+ * /code/weather-mcp is work, and so is anything this can't place.
+ */
+export function isMcpServer(command) {
+  const packaged = PACKAGE_RUN.exec(command)?.[1];
+
+  if (packaged) {
+    const name = basename(packaged).replace(/(?!^)@.*$/, '');
+
+    return SERVER_NAME.test(name) || SERVER_PACKAGE.test(name);
+  }
+
+  const module = MODULE_RUN.exec(command)?.[1];
+
+  if (module) {
+    return SERVER_NAME.test(module);
+  }
+
+  const script = SCRIPT_RUN.exec(command)?.[1];
+
+  if (script) {
+    const name = basename(script).replace(/\.(?:[cm]?[jt]s|py)$/, '');
+
+    return SCRIPT_FILE.test(script) && SERVER_NAME.test(name);
+  }
+
+  return SERVER_NAME.test(basename(command.split(/\s/)[0]));
+}
+
+// Codex's own helpers: its code-mode host, the node REPL Codex.app ships for it and the computer
+// use client it starts as an MCP server.
 const CODEX_HELPER = [
   /^\S*\/codex-code-mode-host --listen /,
   /^\/Applications\/Codex\.app\/Contents\/Resources\/cua_node\/bin\/node_repl( |$)/,
+  /^\/\S*\/\.codex\/computer-use\/.*\/MacOS\/SkyComputerUseClient computer-history mcp$/,
 ];
 
 /**
@@ -327,7 +372,7 @@ const CODEX_HELPER = [
  */
 export const isSessionPlumbing = (command) =>
   isClaudeGitWatcher(command) ||
-  MCP_SERVER.test(command) ||
+  isMcpServer(command) ||
   CODEX_HELPER.some((shape) => shape.test(command));
 
 // Enough of a transcript's end to find the last user prompt; read a bounded window.

@@ -1609,7 +1609,41 @@ test('MCP servers and Codex helpers are plumbing; any other child is work', (t) 
     assert.equal(isSessionPlumbing(command), true, command);
   }
 
-  for (const work of ['node train.mjs', 'python3 compute_mcpx.py', 'caffeinate -i -t 300', AWAIT]) {
+  const servers = [
+    'npm exec mcp-remote https://example.com/mcp',
+    'npx -y @example/weather-mcp@latest --stdio',
+    'uvx mcp-server-git --repository /code/atlas',
+    'node /code/node_modules/.bin/mcp-remote https://example.com',
+    '/opt/homebrew/bin/mcp-proxy --port 1',
+  ];
+
+  for (const command of servers) {
+    assert.equal(isSessionPlumbing(command), true, command);
+  }
+
+  // mcp in a folder name or an argument, or in a name that may be a job's.
+  const jobs = [
+    'node train.mjs',
+    'python3 compute_mcpx.py',
+    'caffeinate -i -t 300',
+    AWAIT,
+    '/bin/zsh -c cd /code/weather-mcp && npm run migrate',
+    '/bin/zsh -c mcp-server',
+    'node /code/weather-mcp/migrate.mjs',
+    'node /code/mcp-server/migrate.mjs',
+    'node /code/mcp-server',
+    'node ./mcp/server.mjs',
+    'node --require mcp-remote train.mjs',
+    'npm run migrate --prefix /code/mcp',
+    'npx --package mcp-remote train',
+    'pytest tests/mcp/',
+    'pytest mcp',
+    'python train_mcp.py',
+    'python -m train_mcp',
+    'node mcp-migrate.mjs',
+  ];
+
+  for (const work of jobs) {
     assert.equal(isSessionPlumbing(work), false, work);
   }
 

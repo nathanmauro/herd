@@ -144,7 +144,7 @@ A session that counts as read stays open for 30 more minutes. Among other checks
 while:
 
 - it's pinned or on screen
-- its agent has a child process that looks like a job. MCP servers don't count.
+- its agent has a child process that may be a job. MCP servers Herd knows by name don't count.
 - a workflow, background agent or scheduled wakeup is pending (Claude only)
 - its last answer ends with a question mark (Claude only)
 - its last prompt came from another session through `herd send` (Claude only)
