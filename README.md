@@ -79,7 +79,8 @@ herd --backend rex read rex:a71a5002 --lines 24
 ```
 
 Before sending, check the `session` field in a fresh `ls --json` row. You can require that same
-agent session to still own the terminal when Herd checks it for delivery.
+agent session to still own the terminal when Herd checks it for delivery. If the message has to wait
+for a dialog to close, Herd checks again before typing it.
 
 ```sh
 herd --backend rex send --expect-session "$session" "$address" -- "Which test failed?"

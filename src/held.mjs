@@ -170,7 +170,21 @@ async function release(held, run, now) {
     session = localSession(address, detail);
     mark = bookmark(session);
   } catch {
-    // A transport-only delivery, as for a fresh send.
+    // A transport-only delivery, as for a fresh send, unless the sender named a session.
+  }
+
+  // The check `send` made was hours ago, maybe: the terminal can hold another conversation now.
+  // One that can't be read proves neither, so the send waits.
+  if (held.expected && !session?.id) {
+    return 'waiting';
+  }
+
+  if (held.expected && session.id !== held.expected) {
+    const why = `${address} now holds session ${session.id}, not ${held.expected}`;
+
+    markSend(held.id, 'failed', `${why}; nothing was typed`, { refused: true });
+
+    return 'changed';
   }
 
   const fields = {
@@ -186,6 +200,12 @@ async function release(held, run, now) {
     busy: fields.busy,
   };
   const options = { address, text, fields, session, mark, force: false, extra };
+
+  // The looks above take a while; `herd sends --ack` may have cancelled it meanwhile.
+  if (!heldSends().some((s) => s.id === held.id)) {
+    return 'cancelled';
+  }
+
   const result = await deliver(held.id, { ...options, run: runAs(run, held.from?.terminal) });
 
   return result.held ? 'waiting' : 'delivered';

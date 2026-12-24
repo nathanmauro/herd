@@ -759,6 +759,8 @@ export async function send(argv, run) {
 
   const fields = {
     ...base,
+    // Kept for a held send: the drainer checks it again before it types.
+    ...(expectSession ? { expected: expectSession } : {}),
     program: session?.program ?? programOf(detail?.foreground, detail),
     session: session?.id ?? null,
     transcript: mark?.path ?? null,
@@ -943,9 +945,16 @@ export function dialogOf(problem) {
   }
 }
 
-// A held send with the same text for the same target: the earlier one will deliver it.
+// A held send with the same text for the same target and the same expected session: the earlier
+// one will deliver it. One with another condition may be refused later, so it is no twin.
 function heldTwin(fields) {
   const sha = hashOf(fields.text);
 
-  return sends().find((s) => s.state === 'held' && s.target === fields.target && s.sha === sha);
+  return sends().find(
+    (s) =>
+      s.state === 'held' &&
+      s.target === fields.target &&
+      s.sha === sha &&
+      s.expected === fields.expected
+  );
 }

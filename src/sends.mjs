@@ -5,7 +5,15 @@ import { sessionOf, transcriptOf } from './transcripts/transcript.mjs';
 import { EXIT, addressBackend } from './backend.mjs';
 import * as rexMod from './backends/rex.mjs';
 import { liveClaudeSessions } from './liveness.mjs';
-import { PENDING, ack, sends, stateDir, textOfSend, verifyPending } from './outbox.mjs';
+import {
+  PENDING,
+  ack,
+  mark as markSend,
+  sends,
+  stateDir,
+  textOfSend,
+  verifyPending,
+} from './outbox.mjs';
 import { backfill } from './backfill.mjs';
 import { drainCommand, ensureDrainer, heldSends } from './held.mjs';
 import { rexSend } from './send-rex.mjs';
@@ -264,12 +272,19 @@ function backfillCommand(argv) {
 export async function sendsCommand(argv, run) {
   if (argv.includes('--ack')) {
     const ids = argv.filter((a) => !a.startsWith('--'));
-    const known = new Set(sends().map((s) => s.id));
+    const known = new Map(sends().map((s) => [s.id, s]));
     const missing = ids.filter((id) => !known.has(id));
+    const found = ids.filter((id) => known.has(id));
+    const held = found.filter((id) => known.get(id).state === 'held');
 
-    ids.filter((id) => known.has(id)).forEach((id) => ack(id));
+    // Not marked refused: if the drainer is typing it at this moment, its verdict still counts.
+    held.forEach((id) => markSend(id, 'failed', 'cancelled by herd sends --ack while held'));
+    found.forEach((id) => ack(id));
 
-    return missing.length ? `no such send: ${missing.join(' ')}` : `acked ${ids.length}`;
+    const cancelled = held.length ? `cancelled while held: ${held.join(' ')}` : '';
+    const summary = missing.length ? `no such send: ${missing.join(' ')}` : `acked ${ids.length}`;
+
+    return [summary, cancelled].filter(Boolean).join('; ');
   }
 
   if (argv.includes('--deliver-held')) {
@@ -536,6 +551,12 @@ export async function resendCommand(
   }
 
   const flags = ['--lead', '--resume'].filter((f) => argv.includes(f));
+
+  // The sender's condition holds for the second try too; naming a target with --to drops it.
+  if (old.expected && !to) {
+    flags.push('--expect-session', old.expected);
+  }
+
   // `--` keeps a saved text that ends in a flag-like word from reading as a misplaced flag.
   const resendArgv = [...flags, target, '--', body];
   const prevResend = process.env.HERD_RESEND_OF;

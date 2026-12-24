@@ -372,6 +372,67 @@ test('--expect-session types only into the session it names', (t) => {
   );
 });
 
+const other = '00000000-0000-4000-8000-000000000002';
+const pidRecord = (result) => join(result.home, '.claude/sessions/31.json');
+const drain = (result) => herdIn(result, ['sends', '--deliver-held', '--once']);
+
+const typedCalls = (result) => callsOf(result).filter((c) => c[0] === 'send').length;
+
+test('a held --expect-session message is never typed into another session', (t) => {
+  const result = fixture(t, 'picker', 'claude', ['--expect-session', id]);
+
+  assert.match(result.stdout, /held: t7/);
+  writeFileSync(result.env.FREE, '');
+  writeFileSync(pidRecord(result), '{}');
+  assert.match(drain(result).stdout, /waiting  t7/);
+  assert.equal(outbox(result).at(-1).state, 'held');
+
+  writeFileSync(pidRecord(result), JSON.stringify({ sessionId: other, cwd: '/fixture' }));
+  assert.match(drain(result).stdout, /changed  t7/);
+
+  const last = outbox(result).at(-1);
+
+  assert.equal(last.state, 'failed');
+  assert.equal(last.refused, true);
+  assert.match(last.evidence, /holds session .*0002, not .*0001; nothing was typed/);
+
+  // Only the first try, which hc refused.
+  assert.equal(typedCalls(result), 1);
+
+  // A second try keeps the condition.
+  assert.match(herdIn(result, ['resend', last.id]).stdout, /refused: t7 holds session/);
+  assert.equal(typedCalls(result), 1);
+});
+
+test('a held --expect-session message is typed into the session it names', (t) => {
+  const result = fixture(t, 'picker', 'claude', ['--expect-session', id]);
+
+  writeFileSync(result.env.FREE, '');
+  assert.match(drain(result).stdout, /delivered  t7/);
+  assert.equal(typedCalls(result), 2);
+});
+
+test('a held message without --expect-session is for the tab, whatever session it holds', (t) => {
+  const result = fixture(t, 'picker');
+
+  writeFileSync(result.env.FREE, '');
+  writeFileSync(pidRecord(result), JSON.stringify({ sessionId: other, cwd: '/fixture' }));
+  assert.match(drain(result).stdout, /delivered  t7/);
+});
+
+test('sends --ack cancels a held message', (t) => {
+  const result = fixture(t, 'picker');
+  const held = outbox(result).at(-1);
+
+  assert.match(
+    herdIn(result, ['sends', '--ack', held.id]).stdout,
+    new RegExp(`acked 1; cancelled while held: ${held.id}`)
+  );
+  writeFileSync(result.env.FREE, '');
+  assert.match(drain(result).stdout, /nothing held/);
+  assert.equal(typedCalls(result), 1);
+});
+
 test('--expect-session needs a session id', () => {
   const bare = parseSendArgs(['--expect-session', 't7', 'hi']);
 

@@ -64,7 +64,9 @@ outlive several conversations.
 
 For a script that replies later, retain both the address and the agent session ID.
 Pass the latter as `--expect-session` before the address. Use `--` to separate the message
-from options. If the expected identity is missing or disagrees, Herd refuses the send.
+from options. If the expected identity is missing or disagrees, Herd refuses the send. A held
+message is checked again before Herd types it: another session refuses it, and one Herd can't read
+keeps it waiting. `herd resend` repeats the check unless you name a target with `--to`.
 T3 threads have their own identity and reject this terminal-only option.
 
 ```sh
@@ -77,7 +79,8 @@ herd --backend herdr send --expect-session "$session" "$address" -- "$message"
 was attempted, `queued` means input is waiting and `accepted` means a matching intake was
 observed. `held` means a Herdr target had a dialog open, such as a question picker: nothing
 was typed, and a background drainer types the message once the dialog closes (it fails after
-24 hours). Never resend a held message. A timeout can leave a delivery uncertain. Check the
+24 hours). Never resend a held message. `herd sends --ack <send-id>` cancels one, unless Herd is
+already typing it. A timeout can leave a delivery uncertain. Check the
 conversation before choosing
 `herd resend <send-id>`. T3 checks the thread directly and keeps no entry in this log.
 
