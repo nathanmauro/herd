@@ -484,6 +484,20 @@ test('herd new --like on Rex places window in matched block session with --focus
   assert.ok(!out.calls.some((c) => JSON.stringify(c).includes('block.method')));
 });
 
+test('new on rex refuses a folder whose name rex would read as an option', (t) => {
+  const env = replayHome(t);
+  const folder = project(env, '--server=127.0.0.1:1');
+  const calls = [
+    guardCall(folder, [folder]),
+    call('rex', [...R, 'api', 'call', 'session.list'], { sessions: [] }),
+  ];
+  const out = runHerd(env, ['--backend', 'rex', 'new', folder], { calls });
+
+  assert.equal(out.status, 2, out.stdout);
+  assert.match(out.stdout, /refused: rex would read the name .* as an option.*--space/);
+  assert.ok(!out.calls.some((c) => c.includes('-c')), 'rex new never ran');
+});
+
 test('waitForAgent and newOnRex --wait-agent succeed, or fail with last 15 screen lines', async () => {
   let polls = 0;
   const ok = await waitForAgent('rex:abcd1234', 'claude', {

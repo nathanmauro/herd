@@ -521,6 +521,25 @@ test('restoreTarget quotes full binary path when rex is outside PATH and honors 
   assert.equal(skipped.skipped[0].why, 'already live in the window');
 });
 
+test('a name rex would read as an option is refused, never put on its command line', () => {
+  const at = { folder: '/fixture', argv: ['claude'] };
+
+  for (const bad of ['--server=127.0.0.1:1', '--env=A=B', '-S']) {
+    const refused = /refused: rex would read the name .* as an option/;
+
+    assert.throws(() => rex.windowNewArgs(S1, { ...at, name: bad }), refused);
+    assert.throws(() => rex.sessionNewArgs({ ...at, space: bad }), refused);
+    assert.throws(() => rex.sessionNewArgs({ ...at, space: 'atlas', name: bad }), refused);
+
+    const target = rex.restoreTarget({ matches, shellQuote });
+    const entries = [entry(A, 'atlas', bad), entry(B, bad, 'build')];
+    const plan = target.plan(entries, { spaces: [] }, new Set());
+
+    assert.equal(plan.steps.length, 0);
+    assert.ok(plan.skipped.every((s) => /as an option/.test(s.why)));
+  }
+});
+
 // ---- restore & snapshot replays ----
 
 test('restore --backend rex (dry) prints a rex window per session, a rex new per missing space', (t) => {

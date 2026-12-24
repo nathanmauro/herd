@@ -245,6 +245,9 @@ compress its own to `.jsonl.zst`, which search doesn't read and the logged path 
 `restore --apply` opens sessions. Review the saved paths and launch arguments first and
 only use snapshots you trust.
 
+On Rex, Herd refuses a session or window name that starts with a dash, because `rex` would read it as
+an option. That includes a folder name `herd new` would use for the session, so pass `--space`.
+
 ## Local data
 
 | Location                             | Purpose                                                      |

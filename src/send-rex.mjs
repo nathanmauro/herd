@@ -271,6 +271,13 @@ async function resumeIn(found, base, io, liveElsewhere) {
     ? ''
     : ' Started without launch flags: no herd snapshot has them, and herd takes none from the screen.';
   const full = [...argv, ...promptArgs(argv, base.text)];
+  const label = found.tab.name || undefined;
+  const badLabel = rexMod.labelProblem(label);
+
+  if (badLabel) {
+    return refuse(base, `refused: ${badLabel}; rename the window, nothing opened`);
+  }
+
   const id = record({
     ...base,
     via: 'resume',
@@ -286,9 +293,7 @@ async function resumeIn(found, base, io, liveElsewhere) {
   let opened;
 
   try {
-    opened = io.cli(
-      rexMod.windowNewArgs(found.session, { folder, argv: full, name: found.tab.name || undefined })
-    );
+    opened = io.cli(rexMod.windowNewArgs(found.session, { folder, argv: full, name: label }));
   } catch (e) {
     markSend(id, 'failed', `rex window new failed: ${e.stderr?.toString().trim() || e.message}`);
     process.exitCode = 1;

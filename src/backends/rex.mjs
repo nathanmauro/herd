@@ -1127,7 +1127,26 @@ export function open(
   };
 }
 
+/**
+ * Why Rex can't take `name` as a session or window label, or null. rex reads a leading dash as an
+ * option (`--server=…`, `--env=…`), and its `--` already marks where the agent's argv starts.
+ */
+export const labelProblem = (name) =>
+  String(name ?? '').startsWith('-')
+    ? `rex would read the name ${JSON.stringify(name)} as an option; pick one without a leading dash`
+    : null;
+
+function assertLabels(...names) {
+  const problem = names.map(labelProblem).find(Boolean);
+
+  if (problem) {
+    throw new Refusal(`refused: ${problem} (herd new takes --space and --name)`, 2);
+  }
+}
+
 export function windowNewArgs(session, { folder, argv, name, focus = false }) {
+  assertLabels(name);
+
   return [
     'window',
     'new',
@@ -1145,6 +1164,8 @@ export function windowNewArgs(session, { folder, argv, name, focus = false }) {
 }
 
 export function sessionNewArgs({ space, folder, argv, name }) {
+  assertLabels(space, name);
+
   return [
     'new',
     space,
@@ -1449,6 +1470,8 @@ export function restoreTarget({ matches, shellQuote }, io = REX_IO, env = proces
             `${e.program} keeps no per-process session record, so herd can't rule out it ` +
               'running elsewhere') ||
           held.get(e.session) ||
+          labelProblem(e.space) ||
+          labelProblem(e.tab) ||
           (sessionsNamed(window, e.space).length > 1 &&
             `${sessionsNamed(window, e.space).length} Rex sessions are labeled ${e.space}`);
 
