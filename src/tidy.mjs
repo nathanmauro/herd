@@ -678,7 +678,7 @@ function stopsOf({ inUse, focus, lineage, self, apply, auto }) {
     );
   }
 
-  // An unattended run has no terminal of its own to spare; the protect hook still guards Bosun's.
+  // An unattended run has no terminal of its own to spare; the protect hook still guards the one in use.
   if (apply && !self && !auto) {
     stops.push("can't tell which terminal this is (HC_TERMINAL_ID unset)");
   }
@@ -1082,7 +1082,7 @@ export function autoLogLines(text) {
 /**
  * `herd tidy --auto --every N`: an unattended run every N minutes, each in a fresh process so a
  * changed hook config or a crash in one run never carries into the next. Runs until killed;
- * meant to be served by launchd (cockpit-svc), not a session's shell.
+ * meant to be served by launchd, not a session's shell.
  */
 async function tidyEvery(argv) {
   const minutes = numberOption(argv, '--every', NaN);
