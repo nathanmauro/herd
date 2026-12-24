@@ -1,6 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { dropViews, lineOf, rowsOf, summaryOf, withForeground } from '../src/fleet.mjs';
@@ -12,6 +20,8 @@ import {
   newestTurnOf,
   openBook,
   readStateOf,
+  recordClosed,
+  recordSettled,
 } from '../src/cursor.mjs';
 import {
   autoLogLines,
@@ -1591,6 +1601,24 @@ test('a long-lived session turns unread at every new answer and read once each i
   }
 
   assert.equal(book().cursors.get('s7').turn, 'answer-4');
+});
+
+test('the cursor and the close and settle logs are readable by their owner only', (t) => {
+  const box = scratch(t);
+  const state = join(box.dir, 'fresh/state');
+  const at = (name) => join(state, name);
+  const modeOf = (path) => (statSync(path).mode & 0o777).toString(8);
+  const read = { how: 'ack', terminal: 't7', now: NOW };
+
+  advanceCursor(openBook(at('cursor.jsonl')), 's7', { at: NOW, turn: 'a' }, read);
+  recordClosed({ at: NOW, session: 's7' }, at('closed.jsonl'));
+  recordSettled({ at: NOW, tabId: 'b1' }, at('settled.jsonl'));
+
+  assert.equal(modeOf(state), '700');
+
+  for (const name of ['cursor.jsonl', 'closed.jsonl', 'settled.jsonl']) {
+    assert.equal(modeOf(at(name)), '600', name);
+  }
 });
 
 // 2026-12-13, 17:16: herd-gc closed 1 tab in an hour. 33 Codex sessions and 3 Claude sessions

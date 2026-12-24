@@ -58,8 +58,8 @@ function takeLock() {
     return false;
   }
 
-  mkdirSync(stateDir(), { recursive: true });
-  writeFileSync(lockPath(), String(process.pid));
+  mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
+  writeFileSync(lockPath(), String(process.pid), { mode: 0o600 });
 
   return lockHolder() === process.pid;
 }

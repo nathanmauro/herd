@@ -1,7 +1,7 @@
 import { parseSendArgs } from '../src/send-args.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -418,6 +418,19 @@ test('a held message without --expect-session is for the tab, whatever session i
   writeFileSync(result.env.FREE, '');
   writeFileSync(pidRecord(result), JSON.stringify({ sessionId: other, cwd: '/fixture' }));
   assert.match(drain(result).stdout, /delivered  t7/);
+});
+
+test('the held-send drainer creates a state folder only its owner can read', (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'herd-send-'));
+  const state = join(home, 'state');
+
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+
+  const env = { PATH: process.env.PATH, HOME: home, HERD_STATE_DIR: state, HERD_NO_VERIFY: '1' };
+  const run = spawnSync(herd, ['sends', '--deliver-held', '--once'], { env, encoding: 'utf8' });
+
+  assert.match(run.stdout, /nothing held/);
+  assert.equal((statSync(state).mode & 0o777).toString(8), '700');
 });
 
 test('sends --ack cancels a held message', (t) => {

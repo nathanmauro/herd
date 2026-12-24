@@ -68,9 +68,11 @@ function parsed(line) {
   return valid && Number.isFinite(entry.recordedAt) ? entry : null;
 }
 
-function append(book, entry) {
-  mkdirSync(dirname(book.path), { recursive: true });
-  appendFileSync(book.path, `${JSON.stringify(entry)}\n`);
+// These logs hold session ids, tab names and transcript paths: readable by their owner only, like
+// the rest of herd's state.
+function appendRow(path, row) {
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  appendFileSync(path, `${JSON.stringify(row)}\n`, { mode: 0o600 });
 }
 
 /**
@@ -93,7 +95,7 @@ export function advanceCursor(book, session, newest, { how, terminal, now }) {
     recordedAt: now,
   };
 
-  append(book, advance);
+  appendRow(book.path, advance);
   book.cursors.set(session, advance);
 
   return advance;
@@ -105,7 +107,7 @@ function noteUnseen(book, key, newest, now) {
   if (!book.unseen.has(key)) {
     const note = { how: 'unseen', key, at: newest.at, turn: newest.turn, recordedAt: now };
 
-    append(book, note);
+    appendRow(book.path, note);
     book.unseen.set(key, note);
   }
 }
@@ -245,8 +247,7 @@ export const closedPath = () => join(stateDir(), 'closed.jsonl');
 
 /** Appends one tidy close to closed.jsonl: which session, where its transcript is, and why. */
 export function recordClosed(entry, path = closedPath()) {
-  mkdirSync(dirname(path), { recursive: true });
-  appendFileSync(path, `${JSON.stringify(entry)}\n`);
+  appendRow(path, entry);
 }
 
 /** How many closes closed.jsonl records at or after `since`. */
@@ -281,8 +282,7 @@ export const settledPath = () => join(stateDir(), 'settled.jsonl');
  * { at, tabId, address, session, how: 'settled' | 'seen settled', ... }.
  */
 export function recordSettled(entry, path = settledPath()) {
-  mkdirSync(dirname(path), { recursive: true });
-  appendFileSync(path, `${JSON.stringify(entry)}\n`);
+  appendRow(path, entry);
 }
 
 /**
