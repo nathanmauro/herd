@@ -618,6 +618,33 @@ test('a Rex resume takes only the session id from the screen, flags from the new
   });
 });
 
+test('a Rex resume opens a window named -zsh without a name', async (t) => {
+  const opened = [];
+  const shell = makeRexEnv(t, {
+    proc: { last_exit: null, foreground: { pid: 999114, name: 'zsh', argv0: '-zsh', cwd: '/tmp' } },
+    io: {
+      capture: () => `Resume this session with:\nclaude --resume ${id}\n% `,
+      cli: (args) => {
+        opened.push(args);
+
+        return { block_ids: ['block:9999aaaa-0000-4000-8000-000000000001'] };
+      },
+    },
+  });
+  const view = shell.io.view();
+
+  view.windows[0].label = '-zsh';
+  shell.io.view = () => view;
+
+  const out = await rexSend(['--resume', shell.addr, 'go on'], {
+    io: shell.io,
+    liveElsewhere: () => new Map(),
+  });
+
+  assert.match(out, /resumed claude/);
+  assert.deepEqual(opened[0].slice(0, 4), ['window', 'new', '-s', shell.io.view().session_id]);
+});
+
 function makeRexEnv(t, overrides = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'herd-send-rex-'));
   const prevState = process.env.HERD_STATE_DIR;

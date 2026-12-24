@@ -249,6 +249,7 @@ only use snapshots you trust.
 
 On Rex, Herd refuses a session or window name that starts with a dash, because `rex` would read it as
 an option. That includes a folder name `herd new` would use for the session, so pass `--space`.
+`send --resume` opens a window with such a name unnamed instead.
 
 ## Local data
 

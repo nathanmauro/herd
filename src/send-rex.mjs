@@ -271,12 +271,8 @@ async function resumeIn(found, base, io, liveElsewhere) {
     ? ''
     : ' Started without launch flags: no herd snapshot has them, and herd takes none from the screen.';
   const full = [...argv, ...promptArgs(argv, base.text)];
-  const label = found.tab.name || undefined;
-  const badLabel = rexMod.labelProblem(label);
-
-  if (badLabel) {
-    return refuse(base, `refused: ${badLabel}; rename the window, nothing opened`);
-  }
+  // A window is often named after its login shell, "-zsh", which rex would read as an option.
+  const label = rexMod.labelProblem(found.tab.name) ? undefined : found.tab.name || undefined;
 
   const id = record({
     ...base,
