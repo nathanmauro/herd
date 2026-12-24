@@ -164,8 +164,8 @@ goes through these checks in order:
 
 Three kinds of child process aren't work: Claude Code's git watcher, two helpers Codex starts for
 itself and its computer use client, and MCP servers. Tidy goes by the name of the program, script,
-module or package a child runs: `npx mcp-remote`, `npx @example/weather-mcp`, `node mcp-server.mjs`
-and `python -m weather_mcp.stdio` are servers. A folder name or an argument doesn't count, so a job in
+module or package a child runs: `npx mcp-remote`, `uvx mcp-server-git`, `node mcp-server.mjs`,
+`python -m mcp_server_git` and `docker run -i mcp/github` are servers. A folder name or an argument doesn't count, so a job in
 `/code/weather-mcp` is work. Anything tidy can't place is work too. That includes real servers such as
 `node ./mcp/server.mjs`, which hold their session open, and any command line that runs over several
 lines.

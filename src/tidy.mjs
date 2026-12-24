@@ -315,18 +315,29 @@ export const isClaudeGitWatcher = (command) => GIT_WATCHER.test(command);
 // mentions mcp (train_mcp, mcp-migrate) may be a job.
 const SERVER_NAME = /^mcp$|(^|[-_.])mcp[-_.]?(server|stdio|remote|proxy|bridge)$/i;
 
-// A package is published under its name, so there "weather-mcp" and "mcp-server-git" count too.
-const SERVER_PACKAGE = /[-_]mcp$|^mcp[-_]server[-_]/i;
+// The usual name of a published server: mcp-server-git, mcp_server_git. As a loose script it could
+// be mcp-server-migrate, so this counts for a package, a module or a program in a bin folder.
+const SERVER_FAMILY = /^mcp[-_]server[-_]/i;
+
+// A package is published under its name, so there "weather-mcp" counts too.
+const SERVER_PACKAGE = /[-_]mcp$/i;
 
 // How a package runner's command line starts, up to the package. Any other option before it could
-// take a value, which would then read as the package. A path names a folder, not a package.
+// take a value, which would then read as the package. A path names a folder, not a package, and
+// npx reads "packages/weather-mcp" as one; only a scope brings a slash.
 const PACKAGE_RUN =
-  /^(?:\S*\/)?(?:npx|bunx|uvx|npm exec|uv run)(?: (?:-y|--yes|--))* ([^\s./-]\S*)/;
+  /^(?:\S*\/)?(?:npx|bunx|uvx|npm exec|uv run|uv tool (?:uvx|run))(?: (?:-y|--yes|--))* ((?:@[\w.-]+\/)?\w[^\s/:]*)(?= |$)/;
 const MODULE_RUN = /^(?:\S*\/)?python[\d.]* -m (\S+)/i;
 const SCRIPT_RUN = /^(?:\S*\/)?(?:node|bun|python[\d.]*) ([^\s-]\S*)/i;
 
+// Docker keeps its MCP server images under mcp/. Options whose value could hide another image
+// (-e KEY=value, -v) leave the command unplaced.
+const DOCKER_RUN =
+  /^(?:\S*\/)?docker run(?: (?:-i|-t|-it|--rm|--init|--interactive|-e \w+))* mcp\/\w/;
+
 // A script has an extension, or lies in a bin folder; anything else may be a folder's name.
-const SCRIPT_FILE = /\.(?:[cm]?[jt]s|py)$|\/\.?bin\/[^/]+$/;
+const SCRIPT_EXTENSION = /\.(?:[cm]?[jt]s|py)$/;
+const IN_BIN = /\/\.?bin\/[^/]+$/;
 
 /**
  * Whether a command line runs a stdio MCP server, going by the name of the program, script, module
@@ -339,24 +350,31 @@ export function isMcpServer(command) {
   if (packaged) {
     const name = basename(packaged).replace(/(?!^)@.*$/, '');
 
-    return SERVER_NAME.test(name) || SERVER_PACKAGE.test(name);
+    return [SERVER_NAME, SERVER_FAMILY, SERVER_PACKAGE].some((shape) => shape.test(name));
   }
 
   const module = MODULE_RUN.exec(command)?.[1];
 
   if (module) {
-    return SERVER_NAME.test(module);
+    return SERVER_NAME.test(module) || SERVER_FAMILY.test(module);
   }
 
   const script = SCRIPT_RUN.exec(command)?.[1];
 
-  if (script) {
-    const name = basename(script).replace(/\.(?:[cm]?[jt]s|py)$/, '');
-
-    return SCRIPT_FILE.test(script) && SERVER_NAME.test(name);
+  if (script && SCRIPT_EXTENSION.test(script)) {
+    return SERVER_NAME.test(basename(script).replace(SCRIPT_EXTENSION, ''));
   }
 
-  return SERVER_NAME.test(basename(command.split(/\s/)[0]));
+  if (DOCKER_RUN.test(command)) {
+    return true;
+  }
+
+  // ps splits a path at a space in a folder's name, so outside a bin folder a path isn't enough.
+  const program = script ?? command.split(/\s/)[0];
+  const placed = IN_BIN.test(program) || (!script && !program.includes('/'));
+  const name = basename(program);
+
+  return placed && (SERVER_NAME.test(name) || SERVER_FAMILY.test(name));
 }
 
 // Codex's own helpers: its code-mode host, the node REPL Codex.app ships for it and the computer
