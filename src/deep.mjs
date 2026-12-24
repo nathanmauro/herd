@@ -6,6 +6,7 @@
 //   <session>/subagents/workflows/<runId>/journal.jsonl     agent started / result, in order
 //   <session>/subagents/workflows/<runId>/agent-<id>.jsonl  each agent's own transcript
 //   <session>/subagents/agent-<id>.{meta.json,jsonl}        plain background agents
+import { oneLine } from './print.mjs';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { readTail } from './transcripts/transcript.mjs';
@@ -319,7 +320,7 @@ function agentLine(agent, now, width) {
   const verb = agent.state === 'running' ? 'doing' : 'said';
   const where = agent.phase ? ` · ${agent.phase}` : '';
 
-  return `  ${agent.label || agent.id}${where} · ${agent.state} · ${age} · ${verb}: ${clipped(agent.line, width)}`;
+  return `  ${oneLine(agent.label || agent.id)}${where} · ${agent.state} · ${age} · ${verb}: ${clipped(agent.line, width)}`;
 }
 
 function counts(agents) {
@@ -337,7 +338,7 @@ function minutes(ms) {
 function runLines(run, now, width) {
   const live = isLive(run, now);
   const state = run.status ?? (live ? 'running' : `quiet ${ago(run.lastAt, now)}`);
-  const head = `${state}: ${run.name} · ${phaseOf(run)} · ${counts(run.agents)} · started ${agoWords(run.startedAt, now)}`;
+  const head = `${state}: ${oneLine(run.name)} · ${phaseOf(run)} · ${counts(run.agents)} · started ${agoWords(run.startedAt, now)}`;
   const lines = [head];
 
   if (run.description) {
@@ -355,7 +356,7 @@ function earlierLine(run, now) {
   const took = run.durationMs ? `, took ${minutes(run.durationMs)}` : '';
   const state = run.status ?? `quiet ${ago(run.lastAt, now)}`;
 
-  return `  ${run.name} · ${state} ${agoWords(run.lastAt, now)} · ${run.agentCount} agents${took}`;
+  return `  ${oneLine(run.name)} · ${state} ${agoWords(run.lastAt, now)} · ${run.agentCount} agents${took}`;
 }
 
 // The read-aloud view: live runs in full, the last few finished ones in a line each, then any
@@ -399,11 +400,13 @@ export function deepLines({ runs, agents }, now, { long = false } = {}) {
 // One line for `herd last`: the live run, so a session that only says "it's running" isn't blank.
 export function deepSummary({ runs, agents }, now) {
   const live = runs.filter((r) => isLive(r, now));
-  const lines = live.map((r) => `workflow: ${r.name} · ${phaseOf(r)} · ${counts(r.agents)}`);
+  const lines = live.map(
+    (r) => `workflow: ${oneLine(r.name)} · ${phaseOf(r)} · ${counts(r.agents)}`
+  );
   const running = agents.filter((a) => a.state === 'running');
 
   if (running.length) {
-    lines.push(`background agents: ${running.map((a) => a.label || a.id).join(', ')}`);
+    lines.push(`background agents: ${running.map((a) => oneLine(a.label || a.id)).join(', ')}`);
   }
 
   return lines;

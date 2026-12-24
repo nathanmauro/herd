@@ -9,7 +9,7 @@ import { newCommand, newOnRex } from './new.mjs';
 import { oneLine, placeOf } from './print.mjs';
 import { rexSend } from './send-rex.mjs';
 import { resendCommand, sendsCommand } from './sends.mjs';
-import { SNAPSHOT_DIR, matches, restoreCommand, shellQuote, snapshotCommand } from './snapshot.mjs';
+import { SNAPSHOT_DIR, matches, restoreCommand, shownQuote, snapshotCommand } from './snapshot.mjs';
 
 // Rex's own snapshots stay apart, so a Herdr restore never picks one up and pruning never
 // evicts Herdr's. Restore on any backend reads Herdr's unless --from names a file.
@@ -182,7 +182,7 @@ export function rexSnapshotIo(
 
       return { detail, session: shared.sessionOf(address, detail) };
     },
-    target: rex.restoreTarget({ matches, shellQuote }, io),
+    target: rex.restoreTarget({ matches, shellQuote: shownQuote }, io),
     liveElsewhere: shared.liveElsewhere,
     now: () => Date.now(),
   };
@@ -618,7 +618,7 @@ async function rexClose(argv, shared, io) {
     seenBlocks.add(found.block);
 
     const canonical = found.terminal.terminal;
-    const label = `${canonical} ${found.space.name} / ${found.tab.name}`;
+    const label = `${canonical} ${placeOf({ space: found.space.name, tab: found.tab.name })}`;
 
     if (rex.isSelf(found.block, self)) {
       out.push(`refused ${canonical}: that's this session`);

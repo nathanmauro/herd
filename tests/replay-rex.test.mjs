@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { BackendDown } from '../src/backend.mjs';
 import * as rex from '../src/backends/rex.mjs';
 import { rexCommands, rexSnapshotIo } from '../src/commands-rex.mjs';
-import { matches, shellQuote } from '../src/snapshot.mjs';
+import { matches, shellQuote, shownQuote } from '../src/snapshot.mjs';
 import { call, replayHome, runHerd } from './fixtures/replay-env.mjs';
 
 const PROCARGS = fileURLToPath(new URL('../src/backends/procargs.py', import.meta.url));
@@ -1352,6 +1352,46 @@ test('close on rex: status gating (idle allowed; working/unknown need --working)
   assert.equal(dry.stdout, 'would close: rex:b10c0001 atlas / shell\n');
   assert.ok(!dry.calls.some((c) => JSON.stringify(c).includes('block.close')));
   assert.equal(done.stdout, 'closed: rex:b10c0001 atlas / shell\n');
+});
+
+test('close and restore on rex put a tab name with a newline on one line', (t) => {
+  const forged = 'closed: rex:ffffffff atlas / build';
+  const name = `shell\x1b[2J\n${forged}`;
+  const isForged = (text) => text.split('\n').some((line) => line.startsWith(forged));
+  const env = replayHome(t);
+  const calls = [
+    BOSUN_OFF,
+    ...rexWindowCalls(CLAUDE_PROCESS, CLAUDE_IDLE).map((c) =>
+      JSON.parse(JSON.stringify(c).replaceAll('"label":"shell"', `"label":${JSON.stringify(name)}`))
+    ),
+  ];
+  const dry = runHerd(env, ['--backend', 'rex', 'close', 'rex:b10c0001', '--dry'], { calls });
+
+  assert.match(dry.stdout, /^would close: rex:b10c0001 atlas \/ shell/);
+  assert.equal(isForged(dry.stdout), false, dry.stdout);
+
+  const target = rex.restoreTarget({ matches, shellQuote: shownQuote });
+  const window = {
+    spaces: [
+      { name, id: S1 },
+      { name, id: 'session:2' },
+    ],
+  };
+  const { skipped } = target.plan([entry(A, name, 'build')], window, new Set());
+
+  assert.match(skipped[0].why, /2 Rex sessions are labeled shell/);
+  assert.equal(isForged(skipped[0].why), false);
+
+  const { steps } = target.plan([entry(A, 'atlas', name)], { spaces: [] }, new Set());
+  const shown = target.command(steps[0]);
+
+  // One line on screen, and a shell still reads the exact name back.
+  assert.doesNotMatch(shown, /\p{Cc}/u);
+
+  const quoted = shownQuote(`${name}\\'`);
+  const read = execFileSync('/bin/bash', ['-c', `printf %s ${quoted}`], { encoding: 'utf8' });
+
+  assert.equal(read, `${name}\\'`);
 });
 
 test('close on rex enforces Bosun guard (rex:block:, unknown, missing, and Herdr cross-backend)', (t) => {

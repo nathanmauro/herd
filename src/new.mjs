@@ -23,7 +23,7 @@ import {
   uuidOf,
 } from './backends/rex.mjs';
 import { hookArgv, spawnGuardHook } from './hooks.mjs';
-import { placeOf } from './print.mjs';
+import { oneLine, placeOf } from './print.mjs';
 import { shellQuote } from './snapshot.mjs';
 
 const USAGE =
@@ -400,7 +400,7 @@ function pickHerdrSpace(spaces, spec) {
 
   if (byName.length > 1) {
     throw new Refusal(
-      `herd new: ${byName.length} Herdr spaces are named ${spec.space}; pass --space`,
+      `herd new: ${byName.length} Herdr spaces are named ${oneLine(spec.space)}; pass --space`,
       2
     );
   }

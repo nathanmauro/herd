@@ -311,7 +311,7 @@ export function pickProject(projects, name) {
   }
 
   if (hits.length > 1) {
-    const titles = hits.map((p) => `${p.title} (${p.workspaceRoot})`).join(', ');
+    const titles = hits.map((p) => `${oneLine(p.title)} (${oneLine(p.workspaceRoot)})`).join(', ');
 
     return { why: `${name} matches ${hits.length} projects: ${titles}` };
   }

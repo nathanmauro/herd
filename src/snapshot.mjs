@@ -318,7 +318,30 @@ export function shellQuote(arg) {
   return /^[A-Za-z0-9_@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`;
 }
 
-const commandLine = (argv) => argv.map(shellQuote).join(' ');
+// As the shell's $'…' escapes: a control character inside plain quotes would reach the terminal, and
+// a newline in a tab name would read as another line of output.
+const ESCAPED = /[\\']|\p{Cc}/gu;
+
+/** `arg` quoted for a command that is shown: like shellQuote, but always on one line. */
+export function shownQuote(arg) {
+  if (!/\p{Cc}/u.test(arg)) {
+    return shellQuote(arg);
+  }
+
+  const escaped = String(arg).replace(ESCAPED, (c) => {
+    if (c === '\\' || c === "'") {
+      return `\\${c}`;
+    }
+
+    const hex = c.codePointAt(0).toString(16).padStart(2, '0');
+
+    return c === '\n' ? '\\n' : `\\${hex > '7f' ? 'u00' : 'x'}${hex}`;
+  });
+
+  return `$'${escaped}'`;
+}
+
+const commandLine = (argv) => argv.map(shownQuote).join(' ');
 
 const tilde = (path) => (path.startsWith(homedir()) ? `~${path.slice(homedir().length)}` : path);
 
@@ -342,7 +365,7 @@ export function snapshotLines(snap, file) {
       lines.push(
         `  ${oneLine(e.tab)} · ${e.program} ${e.session.slice(0, 8)} · ${e.status ?? 'status unknown'}`
       );
-      lines.push(`    cd ${shellQuote(e.cwd)} && ${commandLine(e.argv)}`);
+      lines.push(`    cd ${shownQuote(e.cwd)} && ${commandLine(e.argv)}`);
     }
   }
 
@@ -990,7 +1013,7 @@ function newSpaceId(name, io) {
   const named = (io.window().spaces ?? []).filter((s) => s.name === name);
 
   if (!named.length) {
-    throw new Error(`space ${name} not found after creating it`);
+    throw new Error(`space ${oneLine(name)} not found after creating it`);
   }
 
   return named[named.length - 1].id;

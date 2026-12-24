@@ -17,6 +17,7 @@ import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { BackendDown, Refusal } from '../backend.mjs';
+import { oneLine } from '../print.mjs';
 
 export { normalizeKey } from '../keys.mjs';
 
@@ -1102,7 +1103,10 @@ export function open(
   const named = sessionsNamed(windowOrSessions, space);
 
   if (named.length > 1) {
-    throw new Refusal(`${named.length} Rex sessions are labeled ${space}; rename one first`, 2);
+    throw new Refusal(
+      `${named.length} Rex sessions are labeled ${oneLine(space)}; rename one first`,
+      2
+    );
   }
 
   if (named.length === 1) {
@@ -1473,7 +1477,7 @@ export function restoreTarget({ matches, shellQuote }, io = REX_IO, env = proces
           labelProblem(e.space) ||
           labelProblem(e.tab) ||
           (sessionsNamed(window, e.space).length > 1 &&
-            `${sessionsNamed(window, e.space).length} Rex sessions are labeled ${e.space}`);
+            `${sessionsNamed(window, e.space).length} Rex sessions are labeled ${oneLine(e.space)}`);
 
         if (whySkip) {
           skipped.push({ entry: e, why: whySkip });

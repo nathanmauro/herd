@@ -4,6 +4,7 @@ import { Refusal, flags, stripHcPrefix } from './backend.mjs';
 import * as herdr from './backends/herdr.mjs';
 import { deepLines, deepOf, deepSummary } from './deep.mjs';
 import { ago, clipped, lastWords } from './fleet.mjs';
+import { oneLine } from './print.mjs';
 import { parseUserStep } from './transcripts/antigravity.mjs';
 import { classify, skipRow, textOf } from './transcripts/search-shape.mjs';
 import { readTail, sessionOf, transcriptOf } from './transcripts/transcript.mjs';
@@ -98,7 +99,7 @@ export function deep(argv, sessionFor = sessionOf, { stripHc = false } = {}) {
     return `${address}: not a Claude session with a transcript; try herd last ${address}`;
   }
 
-  const head = `${address} · ${session.name || basename(session.cwd)} · ${session.id.slice(0, 8)}`;
+  const head = `${address} · ${oneLine(session.name || basename(session.cwd))} · ${session.id.slice(0, 8)}`;
 
   return [head, ...deepLines(deepOf(path), Date.now(), { long: f.has('--long') })].join('\n');
 }
