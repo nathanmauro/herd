@@ -1,4 +1,6 @@
 // Parse local agent transcripts without reading files or launching processes.
+import { talkerOf, userRequestOf } from './antigravity.mjs';
+
 const CODEX_PREFIX = '{"timestamp":"';
 const CLAUDE_MESSAGE_PREFIX = '{"parentUuid"';
 const CLAUDE_TYPE_PREFIX = /^\{"type":\s*"([a-z-]+)"/;
@@ -360,9 +362,7 @@ function codexParts(row, role) {
   return [];
 }
 
-const AGY_USER_REQ = /<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/;
 const AGY_VOICE_INST = /<voice_instructions>[\s\S]*?<\/voice_instructions>\s*/g;
-const AGY_TALKER = /<talker_agent_context>\s*([\s\S]*?)\s*<\/talker_agent_context>/;
 
 function decodeAgyArgs(raw) {
   if (!raw || typeof raw !== 'object') {
@@ -391,9 +391,9 @@ function decodeAgyArgs(raw) {
 function antigravityParts(row, role) {
   if (role === 'human') {
     const raw = String(row.content ?? '');
-    const body = AGY_USER_REQ.exec(raw)?.[1] ?? raw;
-    const talker = AGY_TALKER.exec(body)?.[1];
-    const cleaned = talker ? talker.trim() : body.replace(AGY_VOICE_INST, '').trim();
+    const body = userRequestOf(raw) ?? raw;
+    const talker = talkerOf(body);
+    const cleaned = talker || body.replace(AGY_VOICE_INST, '').trim();
 
     return cleaned ? [{ text: cleaned, tool: null }] : [];
   }
