@@ -210,7 +210,10 @@ export async function signIn(origin, say = console.log) {
   }
 }
 
-/** Revokes the saved grant at T3 and deletes it. */
+/**
+ * Revokes the saved grant at T3 and deletes it. When T3 doesn't confirm, the token may still work,
+ * so the file stays: it is what a second try needs.
+ */
 export async function signOut(path = GRANT) {
   if (!existsSync(path)) {
     return 'no t3d grant saved';
@@ -218,15 +221,28 @@ export async function signOut(path = GRANT) {
 
   const grant = JSON.parse(readFileSync(path, 'utf8'));
 
+  let problem = null;
+
   try {
-    await fetch(grant.revocation, {
+    const response = await fetch(grant.revocation, {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ token: grant.token, client_id: grant.clientId }),
     });
-  } finally {
-    rmSync(path);
+
+    problem = response.ok ? null : `HTTP ${response.status}`;
+  } catch (e) {
+    problem = e.cause?.code ?? e.message;
   }
+
+  if (problem) {
+    throw new Error(
+      `T3 did not confirm the revoke (${problem}), so the token may still work. The grant is kept ` +
+        `in ${path}: try again, or delete the file`
+    );
+  }
+
+  rmSync(path);
 
   return 't3d grant revoked and deleted';
 }

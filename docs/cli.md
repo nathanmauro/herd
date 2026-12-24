@@ -274,6 +274,8 @@ Space and tab titles can still identify a project.
 expression. `recent` also asks T3 for recent threads when the local app is available.
 Ordinary T3 listings use a temporary MCP session. Herd requests revocation when done.
 The separate `herd t3 auth` consent flow is for interrupts that require an additional grant.
+`herd t3 auth revoke` deletes that grant once T3 confirms. Otherwise it fails and keeps the file, so you
+can try again.
 
 ## Configuration
 
