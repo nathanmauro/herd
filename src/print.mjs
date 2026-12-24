@@ -13,12 +13,16 @@ export const oneLine = (name) => printable(String(name ?? '').replace(/\s+/g, ' 
 /** Where a session is: its space and tab, on one line. */
 export const placeOf = ({ space, tab }) => `${oneLine(space)} / ${oneLine(tab)}`;
 
+// JSON.stringify escapes control characters below 0x20 only; the rest a terminal can obey too.
+const escaped = (json) =>
+  json.replace(UNPRINTABLE, (c) => `\\u${c.codePointAt(0).toString(16).padStart(4, '0')}`);
+
 /**
- * Prints a command's result. JSON that was asked for goes out exactly as built: its escaping
- * already covers what a terminal obeys.
+ * Prints a command's result. JSON that was asked for keeps its data: a character the terminal acts
+ * on goes out as a \u escape, not dropped.
  */
 export function say(result, args = []) {
-  console.log(args.includes('--json') && isJson(result) ? result : printable(result));
+  console.log(args.includes('--json') && isJson(result) ? escaped(result) : printable(result));
 }
 
 function isJson(text) {

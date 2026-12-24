@@ -14,7 +14,7 @@ const id = '00000000-0000-4000-8000-00000000000a';
 // Sets the clipboard, sets the window title, clears the screen.
 const ESCAPES = '\x1b]52;c;aGVsbG8=\x07\x1b]0;fake\x07\x1b[2J\x9b2J';
 const FORGED = 't9  work / build  done  ->  closed';
-const TAB = `build${ESCAPES}\n  ${FORGED}`;
+const TAB = `build${ESCAPES}\x7f\u202e\n  ${FORGED}`;
 
 const CONTROL = /(?![\n\t])\p{Cc}/u;
 
@@ -95,7 +95,11 @@ test('JSON output keeps a name exactly as it is', (t) => {
   const run = hostileHome(t);
 
   for (const argv of [['ls', '--json'], ['--json']]) {
-    assert.ok(run(...argv).includes(JSON.stringify(TAB).slice(1, -1)), argv.join(' '));
+    const out = run(...argv);
+
+    assert.equal(JSON.parse(out)[0].tab, TAB, argv.join(' '));
+    assert.doesNotMatch(out, CONTROL);
+    assert.doesNotMatch(out, /\u202e/);
   }
 });
 
