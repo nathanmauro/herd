@@ -442,8 +442,7 @@ test('--expect-session needs a session id', () => {
 // ---- Shared composer, paste placeholder, and send-rex safety tests ----
 
 const sendMod = await import('../src/send.mjs');
-const { bracketedPasteState, rexSend, resumeArgvFromLine, splitShellWords } =
-  await import('../src/send-rex.mjs');
+const { bracketedPasteState, rexSend, resumeArgvFor } = await import('../src/send-rex.mjs');
 
 test('parseSendArgs only consumes --lead, --resume and --force before <address>', () => {
   const none = { lead: false, resume: false, force: false, expectSession: null, error: null };
@@ -566,30 +565,29 @@ test('inputShows & vtScreen handle NBSP, labeled rules, cursor-forward gaps, and
   assert.equal(sendMod.vtScreen('two\x1b[2Cwords'), 'two  words');
 });
 
-test('splitShellWords and resumeArgvFromLine support safe quoting and preserve CLAUDE_CONFIG_DIR', () => {
-  assert.deepEqual(
-    splitShellWords(`claude --name 'it'\\''s ok' --model "opus-4" --add-dir /a\\ b --resume ${id}`),
-    ['claude', '--name', "it's ok", '--model', 'opus-4', '--add-dir', '/a b', '--resume', id]
-  );
-  assert.equal(splitShellWords(`claude --model "$(whoami)" --resume ${id}`), null);
-  assert.equal(splitShellWords(`claude --model \`id\` --resume ${id}`), null);
-  assert.equal(splitShellWords(`claude --resume ${id}; rm -rf /`), null);
-  assert.equal(splitShellWords(`claude --name 'unclosed --resume ${id}`), null);
+test('a Rex resume takes only the session id from the screen, flags from the newest snapshot', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'herd-resume-'));
 
-  const argv = resumeArgvFromLine(
-    { program: 'claude', id, line: `claude --model "opus" --resume ${id}` },
-    `/Users/example/.claude-example/projects/-proj/${id}.jsonl`
-  );
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
 
-  assert.deepEqual(argv, [
-    'env',
-    'CLAUDE_CONFIG_DIR=/Users/example/.claude-example',
-    'claude',
-    '--model',
-    'opus',
-    '--resume',
-    id,
-  ]);
+  const transcript = `/Users/example/.claude-example/projects/-proj/${id}.jsonl`;
+  const line = `claude --dangerously-skip-permissions --settings ./x.json --mcp-config ./m.json --resume ${id}`;
+  const resume = sendMod.resumeOnScreen([line]);
+
+  assert.deepEqual(resumeArgvFor(resume, transcript, dir), {
+    argv: ['env', 'CLAUDE_CONFIG_DIR=/Users/example/.claude-example', 'claude', '--resume', id],
+    recorded: false,
+  });
+
+  const save = (name, argv) =>
+    writeFileSync(join(dir, name), JSON.stringify({ entries: [{ session: id, argv }] }));
+
+  save('2026-01-01T00-00-00.json', ['claude', '--model', 'old', '--resume', id]);
+  save('2026-01-02T00-00-00.json', ['claude', '--model', 'opus', '--resume', id]);
+  assert.deepEqual(resumeArgvFor(resume, null, dir), {
+    argv: ['claude', '--model', 'opus', '--resume', id],
+    recorded: true,
+  });
 });
 
 function makeRexEnv(t, overrides = {}) {

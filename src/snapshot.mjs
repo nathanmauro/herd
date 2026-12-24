@@ -567,6 +567,24 @@ function newestSnapshot(dir) {
   return null;
 }
 
+/** The argv recorded for `session` in the newest snapshot that holds it, or null. */
+export function launchInSnapshots(session, dir) {
+  for (const f of snapshotFiles(dir).reverse()) {
+    try {
+      const { entries } = JSON.parse(readFileSync(join(dir, f), 'utf8'));
+      const argv = entries.find((e) => e.session === session)?.argv;
+
+      if (Array.isArray(argv)) {
+        return argv;
+      }
+    } catch {
+      // Try the one before.
+    }
+  }
+
+  return null;
+}
+
 function loadSnapshot(argv, dir) {
   const from = valueOf(argv, '--from');
 

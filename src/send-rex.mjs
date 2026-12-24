@@ -3,14 +3,15 @@
 // the receipt is a matching new user turn in the session's transcript, read from its end as it
 // was before the send. A timeout or a missing receipt leaves the send unconfirmed and logged;
 // nothing resends it.
+import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { programOf } from './transcripts/transcript.mjs';
 import * as rexMod from './backends/rex.mjs';
 import { liveClaudeSessions } from './liveness.mjs';
 import { parseSendArgs, SEND_USAGE } from './send-args.mjs';
 import { promptArgs } from './new.mjs';
-import { mark as markSend, record, sends } from './outbox.mjs';
-import { relaunchEnv, relaunchFlags, resumeArgvOf } from './snapshot.mjs';
+import { mark as markSend, record, sends, stateDir } from './outbox.mjs';
+import { launchInSnapshots, relaunchEnv, relaunchFlags, resumeArgvOf } from './snapshot.mjs';
 import {
   agentViewRefusal,
   bookmark,
@@ -41,7 +42,6 @@ const IN_FLIGHT_MS = 60 * 1000;
 const PROGRAMS = { claude: 'claude', codex: 'codex', agy: 'antigravity' };
 const APP_PROGRAMS = { 'claude-code': 'claude', codex: 'codex', antigravity: 'antigravity' };
 const KNOWN_STATES = new Set(['idle', 'working', 'done', 'blocked', 'error']);
-const SHELL_META = /[;|&><\n()$`]/;
 
 const formatBlockAddress = (id, siblings = null) =>
   siblings ? rexMod.disambiguateBlockAddress(id, siblings) : rexMod.blockAddress(id);
@@ -183,121 +183,18 @@ async function viewMain(io, found) {
 }
 
 /**
- * Splits a printed shell resume line into static argv tokens (single quotes, double quotes with
- * `\"`/`\\`, unquoted backslash escapes). Rejects dynamic shell syntax (`$`, `` ` ``, `;`, `|`,
- * `&`, redirects, subshells, unclosed quotes) by returning `null`.
+ * The argv that resumes the session named by the line its agent printed as it exited. Only the
+ * session id comes from the screen: any program can print such a line, so its flags (permission
+ * mode, --settings, --mcp-config) are not to be trusted. Flags come from the newest snapshot that
+ * holds the session, which read them off the running process. `recorded` is false without one.
  */
-export function splitShellWords(line) {
-  const s = String(line ?? '').trim();
-
-  if (!s) {
-    return null;
-  }
-
-  const words = [];
-  let word = null;
-  let i = 0;
-
-  while (i < s.length) {
-    const ch = s[i];
-
-    if (ch === ' ' || ch === '\t') {
-      if (word !== null) {
-        words.push(word);
-        word = null;
-      }
-
-      i++;
-      continue;
-    }
-
-    if (ch === "'") {
-      const end = s.indexOf("'", i + 1);
-
-      if (end < 0) {
-        return null;
-      }
-
-      word = (word ?? '') + s.slice(i + 1, end);
-      i = end + 1;
-      continue;
-    }
-
-    if (ch === '"') {
-      let part = '';
-
-      i++;
-
-      while (i < s.length && s[i] !== '"') {
-        if (s[i] === '$' || s[i] === '`') {
-          return null;
-        }
-
-        if (s[i] === '\\') {
-          if (i + 1 >= s.length) {
-            return null;
-          }
-
-          const next = s[i + 1];
-
-          part += next === '"' || next === '\\' ? next : `\\${next}`;
-          i += 2;
-          continue;
-        }
-
-        part += s[i++];
-      }
-
-      if (i >= s.length) {
-        return null;
-      }
-
-      word = (word ?? '') + part;
-      i++;
-      continue;
-    }
-
-    if (ch === '\\') {
-      if (i + 1 >= s.length) {
-        return null;
-      }
-
-      word = (word ?? '') + s[i + 1];
-      i += 2;
-      continue;
-    }
-
-    if (SHELL_META.test(ch)) {
-      return null;
-    }
-
-    word = (word ?? '') + ch;
-    i++;
-  }
-
-  if (word !== null) {
-    words.push(word);
-  }
-
-  return words.length ? words : null;
-}
-
-/**
- * The argv that resumes an agent from the line it printed as it exited, preserving allowlisted
- * flags and account env vars (`CLAUDE_CONFIG_DIR` / `CODEX_HOME` from the line or `transcript`).
- */
-export function resumeArgvFromLine(resume, transcript = null) {
-  const tokens = splitShellWords(resume.line);
-
-  if (!tokens) {
-    return null;
-  }
-
+export function resumeArgvFor(resume, transcript = null, dir = join(stateDir(), 'snapshots')) {
   const program = PROGRAMS[resume.program] ?? resume.program;
-  const flags = relaunchFlags(tokens, program);
-  const env = relaunchEnv(tokens, program, transcript);
+  const launch = launchInSnapshots(resume.id, dir);
+  const flags = relaunchFlags(launch ?? [], program);
+  const env = relaunchEnv(launch ?? [], program, transcript);
 
-  return resumeArgvOf(program, resume.id, flags, env);
+  return { argv: resumeArgvOf(program, resume.id, flags, env), recorded: launch !== null };
 }
 
 // A send to this session (or target when sessionless) still waiting for its verdict.
@@ -369,16 +266,10 @@ async function resumeIn(found, base, io, liveElsewhere) {
     // No transcript found: the verifier searches every transcript later.
   }
 
-  const argv = resumeArgvFromLine(resume, mark?.path ?? null);
-
-  if (!argv) {
-    return refuse(
-      base,
-      `refused: ${base.target}'s resume line has shell syntax herd won't split (${resume.line}); ` +
-        'run it yourself'
-    );
-  }
-
+  const { argv, recorded } = resumeArgvFor(resume, mark?.path ?? null);
+  const flagNote = recorded
+    ? ''
+    : ' Started without launch flags: no herd snapshot has them, and herd takes none from the screen.';
   const full = [...argv, ...promptArgs(argv, base.text)];
   const id = record({
     ...base,
@@ -415,12 +306,12 @@ async function resumeIn(found, base, io, liveElsewhere) {
   if (seen?.kind === 'accepted') {
     markSend(id, 'accepted', 'first user turn of the resumed session', { receipt: seen.key });
 
-    return `accepted: resumed ${resume.program} ${resume.id} in ${where} with the message as its first prompt [${id}]`;
+    return `accepted: resumed ${resume.program} ${resume.id} in ${where} with the message as its first prompt [${id}]${flagNote}`;
   }
 
   return (
     `${base.target}: resumed ${resume.program} ${resume.id} in ${where}; the message is its first ` +
-    `prompt, acceptance unconfirmed so far. herd sends --unconfirmed follows it [${id}]`
+    `prompt, acceptance unconfirmed so far. herd sends --unconfirmed follows it [${id}]${flagNote}`
   );
 }
 

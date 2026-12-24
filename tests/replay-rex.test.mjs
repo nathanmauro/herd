@@ -1197,18 +1197,10 @@ test('send on rex refuses a shell, and a composer addressed to a teammate', (t) 
   assert.ok(!team.calls.some((c) => c.includes('block.event')));
 });
 
-test('send --resume on rex reopens from the resume line, prompt as an argv element', (t) => {
+test('send --resume on rex takes no flags from the screen, prompt as an argv element', (t) => {
   const env = replayHome(t);
   const screen = `Resume this session with:\nclaude --model opus --dangerously-skip-permissions --resume ${A}\n% `;
-  const argv = [
-    'claude',
-    '--model',
-    'opus',
-    '--dangerously-skip-permissions',
-    '--resume',
-    A,
-    'pick up',
-  ];
+  const argv = ['claude', '--resume', A, 'pick up'];
   const calls = [
     ...rexWindowCalls({
       ...SHELL_PROCESS,
@@ -1246,6 +1238,7 @@ test('send --resume on rex reopens from the resume line, prompt as an argv eleme
   );
 
   assert.match(out.stdout, /resumed claude .* in rex:9999aaaa; the message is its first prompt/);
+  assert.match(out.stdout, /Started without launch flags: no herd snapshot has them/);
 });
 
 test('close on rex: status gating (idle allowed; working/unknown need --working), dedupe, hint', (t) => {

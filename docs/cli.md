@@ -84,6 +84,10 @@ already typing it. A timeout can leave a delivery uncertain. Check the
 conversation before choosing
 `herd resend <send-id>`. T3 checks the thread directly and keeps no entry in this log.
 
+`send --resume` relaunches an agent that has quit. It reads the session ID from the resume line on
+screen. On Rex it takes the launch flags from the newest snapshot that has the session, never from the
+screen. Without a snapshot the agent starts with your default settings, and the result says so.
+
 ## Cleanup
 
 ```sh
