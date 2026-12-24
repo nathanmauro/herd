@@ -1664,6 +1664,8 @@ test('MCP servers and Codex helpers are plumbing; any other child is work', (t) 
     'node --require mcp-remote train.mjs',
     'npm run migrate --prefix /code/mcp',
     'npx --package mcp-remote train',
+    'npx /code/weather-mcp',
+    'npx ./weather-mcp',
     'pytest tests/mcp/',
     'pytest mcp',
     'python train_mcp.py',

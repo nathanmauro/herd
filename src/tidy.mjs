@@ -319,8 +319,9 @@ const SERVER_NAME = /^mcp$|(^|[-_.])mcp[-_.]?(server|stdio|remote|proxy|bridge)$
 const SERVER_PACKAGE = /[-_]mcp$|^mcp[-_]server[-_]/i;
 
 // How a package runner's command line starts, up to the package. Any other option before it could
-// take a value, which would then read as the package.
-const PACKAGE_RUN = /^(?:\S*\/)?(?:npx|bunx|uvx|npm exec|uv run)(?: (?:-y|--yes|--))* (\S+)/;
+// take a value, which would then read as the package. A path names a folder, not a package.
+const PACKAGE_RUN =
+  /^(?:\S*\/)?(?:npx|bunx|uvx|npm exec|uv run)(?: (?:-y|--yes|--))* ([^\s./-]\S*)/;
 const MODULE_RUN = /^(?:\S*\/)?python[\d.]* -m (\S+)/i;
 const SCRIPT_RUN = /^(?:\S*\/)?(?:node|bun|python[\d.]*) ([^\s-]\S*)/i;
 
