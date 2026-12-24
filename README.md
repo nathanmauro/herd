@@ -29,7 +29,7 @@ With **Node.js 22+**, try [Herd on npm](https://www.npmjs.com/package/@nathanmau
 without a global install.
 
 ```sh
-npx @nathanmauro/herd@0.1.1 demo
+npx @nathanmauro/herd@0.1.2 demo
 ```
 
 Once downloaded, the demo runs offline. Its five sessions are fictional. Herd reads no session
@@ -99,7 +99,7 @@ Herd never automatically resends an unconfirmed message.
 | Focus                                     | Requires Rex.app Remote Control | Yes                       | —                   |
 | Snapshot and restore                      | Yes                             | Yes                       | —                   |
 | Tidy                                      | Preview                         | Preview and guarded apply | —                   |
-| Mark read, unattended tidy                | —                               | On `main`, unreleased     | —                   |
+| Mark read, unattended tidy                | —                               | Yes                       | —                   |
 
 Run `herd --backend herdr tidy` for a cleanup plan. An idle tab can still hold important work.
 Herd looks for evidence that a session has been superseded, explains what it would keep and
@@ -112,8 +112,7 @@ Session rows, snapshots and transcripts can contain project names, paths and pro
 
 ## Close what you've read
 
-**On `main`, unreleased.** `0.1.1` on npm doesn't have this part, so the commands here run from a
-source checkout. It needs Herdr, the default backend, and a [lineage hook](docs/cli.md#hooks): a
+New in `0.1.2`. It needs Herdr, the default backend, and a [lineage hook](docs/cli.md#hooks): a
 program that tells Herd which sessions a newer one has replaced. To close only finished sessions,
 paste in the guide's [one-line hook](docs/cli.md#unattended-runs), which reports none.
 
@@ -123,10 +122,10 @@ that counts as read. A finished session becomes a candidate only when nothing in
 newer than that.
 
 ```sh
-node src/herd.mjs tidy                  # List each candidate, and why it would close or stay
-node src/herd.mjs ack t19               # Count the session at address t19 as read
-node src/herd.mjs tidy --auto           # Close what passes the checks, with nobody watching
-node src/herd.mjs tidy --auto --every 5 # Repeat 5 minutes after each run; the first closes nothing
+herd tidy                  # List each candidate, and why it would close or stay
+herd ack t19               # Count the session at address t19 as read
+herd tidy --auto           # Close what passes the checks, with nobody watching
+herd tidy --auto --every 5 # Repeat 5 minutes after each run; the first closes nothing
 ```
 
 A plain `tidy` closes nothing, but it does update the read cursor. Add `--settle-hours 4` to an

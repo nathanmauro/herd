@@ -4,4 +4,4 @@
 53608 node ./mcp/server.mjs
 55742 /opt/homebrew/Caskroom/codex/0.177.1/bin/codex-code-mode-host --listen grpc+stdio://
 80044 /Users/example/.volta/bin/npx -y mcp-remote https://mcp.linear.app/mcp
-49747 /opt/homebrew/Cellar/python@3.12/3.12.16/Frameworks/Python.framework/Versions/3.12/Resources/Python.app/Contents/MacOS/Python -m jobscout_mcp.stdio
+49747 /opt/homebrew/Cellar/python@3.12/3.12.16/Frameworks/Python.framework/Versions/3.12/Resources/Python.app/Contents/MacOS/Python -m example_mcp.stdio

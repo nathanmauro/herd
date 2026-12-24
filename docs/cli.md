@@ -109,7 +109,7 @@ its panes, status, foreground process, focus and recent activity. A changed cand
 
 ### Read cursor and unattended runs
 
-These commands are on `main` and unreleased: `0.1.1` on npm doesn't have them. They need Herdr.
+New in `0.1.2`. These commands need Herdr.
 
 Herd keeps a read cursor per session in `~/.local/state/herd/cursor.jsonl`: the newest transcript
 row that counts as read. A session counts as read when its newest content row is at or behind the
