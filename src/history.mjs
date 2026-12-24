@@ -9,6 +9,7 @@ import * as rexMod from './backends/rex.mjs';
 import { readCache } from './cache.mjs';
 import { ago, clipped, rowsOf } from './fleet.mjs';
 import { liveClaudeSessions } from './liveness.mjs';
+import { oneLine } from './print.mjs';
 import { feed } from './rows.mjs';
 import { T3Down, threadLine, threadRows } from './t3.mjs';
 import {
@@ -181,7 +182,7 @@ export async function search(argv, backend = 'herdr') {
     const title = titles[r.p] ?? basename(cwds[r.p] ?? '');
     const when = r.ts ? ago(Date.parse(r.ts), now) : '';
 
-    return `${where}  ${r.program} · ${title} · ${when}\n    ${r.role}: ${clipped(r.text, 200)}`;
+    return `${where}  ${r.program} · ${oneLine(title)} · ${when}\n    ${r.role}: ${clipped(r.text, 200)}`;
   });
 
   return lines.length ? lines.join('\n') : `no match for ${query}`;
@@ -239,7 +240,7 @@ export async function recent(argv, backend = 'herdr') {
       const { program, id } = transcriptMeta(p);
       const title = titles[p] ?? '(untitled)';
 
-      return `${id.slice(0, 8)}  ${program} · ${basename(cwds[p] ?? '')} · ${title} · ${ago(mtime, now)}`;
+      return `${id.slice(0, 8)}  ${program} · ${oneLine(basename(cwds[p] ?? ''))} · ${oneLine(title)} · ${ago(mtime, now)}`;
     })
     .concat(await t3Recent(Math.min(n, 5)))
     .join('\n');

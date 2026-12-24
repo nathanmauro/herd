@@ -265,6 +265,8 @@ message. Snapshots and detailed terminal inspections may include launch argument
 `~/.local/state/herd` also holds the read cursor and tidy's close and settle logs. All three have
 session ids. The logs add space and tab names, and the close log has transcript paths and working
 directories. Herd never trims these files.
+Text output leaves out control characters, so a tab name or a transcript can't send your terminal an
+escape sequence. `--json` output keeps every string as it was, escaped.
 `overview` leaves paths, arguments and transcript text out of its five session fields.
 Space and tab titles can still identify a project.
 

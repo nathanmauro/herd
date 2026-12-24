@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { EXIT, Refusal, selectBackend } from './backend.mjs';
 import { demo, formatOverview, overview } from './overview.mjs';
+import { say } from './print.mjs';
 
 function readAsset(path) {
   return readFileSync(new URL(path, import.meta.url), 'utf8').trimEnd();
@@ -62,7 +63,7 @@ async function main(argv) {
   const result = await execute(selected);
 
   if (result !== null && result !== undefined) {
-    console.log(result);
+    say(result, selected.argv);
   }
 }
 
@@ -71,12 +72,12 @@ try {
 } catch (error) {
   // Callers use the same output channel for refusals and results, distinguished by exit code.
   if (error instanceof Refusal) {
-    console.log(error.message);
+    say(error.message);
     process.exitCode = error.code;
   } else {
     const detail = error.stderr?.toString().trim() || error.message;
 
-    console.log('herd failed: ' + detail);
+    say('herd failed: ' + detail);
     process.exitCode = 1;
   }
 }

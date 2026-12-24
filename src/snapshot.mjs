@@ -19,6 +19,7 @@ import {
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
+import { oneLine, placeOf, printable } from './print.mjs';
 
 const STATE_DIR = process.env.HERD_STATE_DIR ?? join(homedir(), '.local/state/herd');
 
@@ -335,11 +336,11 @@ export function snapshotLines(snap, file) {
   ];
 
   for (const [space, entries] of bySpace) {
-    lines.push('', `${space}  (${tilde(entries[0].spaceFolder ?? '?')})`);
+    lines.push('', `${oneLine(space)}  (${tilde(entries[0].spaceFolder ?? '?')})`);
 
     for (const e of entries) {
       lines.push(
-        `  ${e.tab} · ${e.program} ${e.session.slice(0, 8)} · ${e.status ?? 'status unknown'}`
+        `  ${oneLine(e.tab)} · ${e.program} ${e.session.slice(0, 8)} · ${e.status ?? 'status unknown'}`
       );
       lines.push(`    cd ${shellQuote(e.cwd)} && ${commandLine(e.argv)}`);
     }
@@ -347,7 +348,7 @@ export function snapshotLines(snap, file) {
 
   if (snap.skipped.length) {
     lines.push('', `left out (${snap.skipped.length}):`);
-    lines.push(...snap.skipped.map((s) => `  ${s.address} ${s.space} / ${s.tab}: ${s.why}`));
+    lines.push(...snap.skipped.map((s) => `  ${s.address} ${placeOf(s)}: ${s.why}`));
   }
 
   const herdCmd =
@@ -481,7 +482,7 @@ function writeSnapshot(snap, dir) {
 
   writeFileSync(tmp, `${JSON.stringify(snap, null, 2)}\n`, { mode: 0o600 });
   renameSync(tmp, file);
-  writeFileSync(join(dir, 'latest.txt'), `${snapshotLines(snap, file).join('\n')}\n`, {
+  writeFileSync(join(dir, 'latest.txt'), `${printable(snapshotLines(snap, file).join('\n'))}\n`, {
     mode: 0o600,
   });
   prune(dir);
@@ -851,9 +852,7 @@ function runRestore(argv, io, { apply, journalPath }) {
   const opened = [];
 
   for (const step of plan.steps) {
-    const label = step.entry
-      ? `${step.entry.space} / ${step.entry.tab}`
-      : `space ${step.args.name}`;
+    const label = step.entry ? placeOf(step.entry) : `space ${oneLine(step.args.name)}`;
 
     if (!apply) {
       lines.push(`# ${label}${target.note(step)}`, target.command(step));
@@ -932,7 +931,7 @@ function verifyOpened(opened, io, journalPath, targetName = 'herdr') {
   const lsCmd = targetName !== 'herdr' ? `herd --backend ${targetName} ls` : 'herd ls';
 
   return opened.map(({ entry, at }) => {
-    const label = `${entry.space} / ${entry.tab}`;
+    const label = placeOf(entry);
 
     if (entry.program !== 'claude') {
       return `unchecked: ${label} (${entry.program} keeps no per-process session record)`;
@@ -961,7 +960,7 @@ function skipLines(skipped, named) {
     s.why === 'already live in the window' || s.why === 'already live in rex';
   const live = skipped.filter(isLiveSkip);
   const other = skipped.filter((s) => !isLiveSkip(s));
-  const each = (list) => list.map((s) => `skip ${s.entry.space} / ${s.entry.tab}: ${s.why}`);
+  const each = (list) => list.map((s) => `skip ${placeOf(s.entry)}: ${s.why}`);
 
   if (named || live.length <= 5) {
     return each(skipped);

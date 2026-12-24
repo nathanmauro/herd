@@ -6,6 +6,7 @@ import { primeSessions as defaultPrimeSessions } from './transcripts/transcript.
 import { BackendDown, EXIT, Refusal, Unsupported } from './backend.mjs';
 import * as rex from './backends/rex.mjs';
 import { newCommand, newOnRex } from './new.mjs';
+import { oneLine, placeOf } from './print.mjs';
 import { rexSend } from './send-rex.mjs';
 import { resendCommand, sendsCommand } from './sends.mjs';
 import { SNAPSHOT_DIR, matches, restoreCommand, shellQuote, snapshotCommand } from './snapshot.mjs';
@@ -223,7 +224,7 @@ function rexSummary(rows) {
 function labelOf(row) {
   const extra = row.label && row.label !== row.tab && row.label !== 'shell';
 
-  return extra ? `${row.space} / ${row.tab} (${row.label})` : `${row.space} / ${row.tab}`;
+  return extra ? `${placeOf(row)} (${oneLine(row.label)})` : placeOf(row);
 }
 
 function programLabelOf(row) {
@@ -448,7 +449,7 @@ function rexGet(argv, io) {
     return JSON.stringify(record, null, 2);
   }
 
-  const where = `${record.space ?? '?'} / ${record.tab ?? '?'}`;
+  const where = placeOf({ space: record.space ?? '?', tab: record.tab ?? '?' });
   const stateWord = record.status?.state
     ? (STATUS_WORD[record.status.state] ?? record.status.state)
     : 'status unknown';

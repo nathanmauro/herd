@@ -23,6 +23,7 @@ import {
   uuidOf,
 } from './backends/rex.mjs';
 import { hookArgv, spawnGuardHook } from './hooks.mjs';
+import { placeOf } from './print.mjs';
 import { shellQuote } from './snapshot.mjs';
 
 const USAGE =
@@ -452,7 +453,7 @@ export async function newOnHerdr(spec, io) {
     return finishNew(
       spec,
       record,
-      `opened ${address ?? 'a new tab'} in ${spaceName} / ${name}`,
+      `opened ${address ?? 'a new tab'} in ${placeOf({ space: spaceName, tab: name })}`,
       waitIo
     );
   }
@@ -482,7 +483,7 @@ export async function newOnHerdr(spec, io) {
   return finishNew(
     spec,
     record,
-    `opened ${address ?? 'a new space'} in new space ${spec.space} / ${name}`,
+    `opened ${address ?? 'a new space'} in new space ${placeOf({ space: spec.space, tab: name })}`,
     waitIo
   );
 }
@@ -552,7 +553,7 @@ export async function newOnRex(spec, io) {
   return finishNew(
     spec,
     record,
-    `opened ${address ?? '?'} in rex session ${spaceName} / ${name}`,
+    `opened ${address ?? '?'} in rex session ${placeOf({ space: spaceName, tab: name })}`,
     {
       get: io.get,
       screen: io.screen,

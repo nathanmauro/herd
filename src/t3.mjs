@@ -15,6 +15,7 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ago, clipped } from './fleet.mjs';
+import { oneLine, say } from './print.mjs';
 import { grantStatus, savedGrant, signIn, signOut } from './t3auth.mjs';
 
 const T3_HOME = process.env.T3CODE_HOME ?? join(homedir(), '.t3');
@@ -360,7 +361,7 @@ export function threadLine(thread, projectTitle, now) {
   const copies = thread.copies > 1 ? ` · ${thread.copies} imports` : '';
   const title = clipped(thread.title, 70);
 
-  return `${shortOf(thread.threadId)}  ${busy}${thread.status} · ${projectTitle ?? '?'} · ${title}${copies} · ${when}`;
+  return `${shortOf(thread.threadId)}  ${busy}${thread.status} · ${oneLine(projectTitle ?? '?')} · ${title}${copies} · ${when}`;
 }
 
 /** `{ asked, said }`: the last user and assistant text in a thread's messages. */
@@ -437,7 +438,7 @@ async function last(argv) {
   const age = ago(Date.parse(thread.updatedAt), Date.now());
 
   return [
-    `${shortOf(thread.threadId)} · ${thread.title} · ${thread.status} · ${thread.model} · ${age === 'now' ? 'just now' : `${age} ago`}`,
+    `${shortOf(thread.threadId)} · ${oneLine(thread.title)} · ${thread.status} · ${thread.model} · ${age === 'now' ? 'just now' : `${age} ago`}`,
     `asked: ${asked ? clipped(asked, width) : '(nothing yet)'}`,
     `said: ${said ? clipped(said, width) : '(nothing yet)'}`,
   ].join('\n');
@@ -454,7 +455,10 @@ async function read(argv) {
   const { thread, messages } = show(await threadOf(address), Number(n));
   const body = messages.map((m) => `${m.role}: ${m.text?.trim() ?? ''}`);
 
-  return [`${shortOf(thread.threadId)} · ${thread.title} · ${thread.status}`, ...body].join('\n\n');
+  return [
+    `${shortOf(thread.threadId)} · ${oneLine(thread.title)} · ${thread.status}`,
+    ...body,
+  ].join('\n\n');
 }
 
 // The server's acceptance is a delivery and a message id; the receipt is that message showing
@@ -500,7 +504,7 @@ async function start(argv) {
   const started = t3json(['thread', 'start', project.id, '-'], text);
   const threadId = started.threadId ?? started.id;
 
-  return `${shortOf(threadId)}: started in ${project.title} (${started.status ?? 'starting'}); herd t3 last ${shortOf(threadId)}`;
+  return `${shortOf(threadId)}: started in ${oneLine(project.title)} (${started.status ?? 'starting'}); herd t3 last ${shortOf(threadId)}`;
 }
 
 async function interrupt(argv) {
@@ -583,6 +587,6 @@ const invoked = process.argv[1] && realpathSync(process.argv[1]) === fileURLToPa
 if (invoked) {
   const { out, code } = await t3d(process.argv.slice(2));
 
-  process.stdout.write(`${out}\n`);
+  say(out, process.argv.slice(2));
   process.exitCode = code;
 }

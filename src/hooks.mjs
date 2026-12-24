@@ -13,6 +13,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { addressBackend } from './backend.mjs';
 import { json } from './backends/herdr.mjs';
+import { printable } from './print.mjs';
 
 export const HOOKS_FILE = join(homedir(), '.config/herd/hooks.json');
 
@@ -129,7 +130,9 @@ export function lineageMap(hook = lineageHook()) {
 
 function noteLineage(why) {
   if (!lineageNoted) {
-    process.stderr.write(`herd: lineage map unreadable (${why}); old tabs by name only\n`);
+    process.stderr.write(
+      `herd: lineage map unreadable (${printable(why)}); old tabs by name only\n`
+    );
     lineageNoted = true;
   }
 }

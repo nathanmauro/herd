@@ -1,4 +1,6 @@
 // Join terminal and transcript records, then plan actions without performing I/O.
+import { oneLine, placeOf } from './print.mjs';
+
 // Herdr.app's own statuses, in the order they're read out.
 export const STATUS_ORDER = ['blocked', 'working', 'done', 'idle'];
 
@@ -250,7 +252,7 @@ export function lineOf(row, now) {
   const age = ago(row.at, now);
   const tail = [status, age, ...marks].filter(Boolean).join(' · ');
 
-  return `${row.address}  ${row.space} / ${row.tab}  ${tail}`;
+  return `${row.address}  ${placeOf(row)}  ${tail}`;
 }
 
 /**
@@ -361,7 +363,7 @@ const step = (command, args, rows) => ({
   command,
   args,
   addresses: rows.map((r) => r.address),
-  label: rows.map((r) => `${r.address} ${r.space} / ${r.tab}`).join(', '),
+  label: rows.map((r) => `${r.address} ${placeOf(r)}`).join(', '),
 });
 
 /**
@@ -1181,14 +1183,14 @@ function chainLine(chain) {
 function keptLine(keep) {
   const facts = [`gen ${keep.generation}`, STATUS_WORD[keep.status]].filter(Boolean).join(' · ');
 
-  return `  ${keep.address}  ${keep.space} / ${keep.tab}  ${facts}  ->  keep`;
+  return `  ${keep.address}  ${placeOf(keep)}  ${facts}  ->  keep`;
 }
 
 function entryLine(e) {
   const gen = e.generation ? `gen ${e.generation}` : null;
   const facts = [gen, STATUS_WORD[e.status] ?? e.status, e.state].filter(Boolean).join(' · ');
 
-  return `  ${e.address}  ${e.space} / ${e.tab}  ${facts}  ->  ${verdictWords(e)}`;
+  return `  ${e.address}  ${placeOf(e)}  ${facts}  ->  ${oneLine(verdictWords(e))}`;
 }
 
 function verdictWords(e) {
@@ -1210,13 +1212,13 @@ function verdictWords(e) {
 function exitedLine(x, now) {
   const facts = [x.app, ago(x.at, now)].filter(Boolean).join(' · ');
 
-  return `  ${x.address}  ${x.space} / ${x.tab}  ${facts}  ->  ${x.command}`;
+  return `  ${x.address}  ${placeOf(x)}  ${facts}  ->  ${x.command}`;
 }
 
 function idleLine(i, now) {
   const facts = [STATUS_WORD[i.status] ?? i.status, ago(i.at, now)].filter(Boolean).join(' · ');
 
-  return `  ${i.address}  ${i.space} / ${i.tab}  ${facts}  ->  ${i.command}`;
+  return `  ${i.address}  ${placeOf(i)}  ${facts}  ->  ${i.command}`;
 }
 
 function summaryLine(report, applied, backend = 'herdr') {

@@ -34,6 +34,7 @@ import {
   settledBook,
 } from './cursor.mjs';
 import { hookJson, lineageHook, lineageMap, protectedLookup } from './hooks.mjs';
+import { placeOf, printable } from './print.mjs';
 import { feed, herdrWindow, liveRows } from './rows.mjs';
 import { classify } from './transcripts/search-shape.mjs';
 import { readTail } from './transcripts/transcript.mjs';
@@ -155,7 +156,7 @@ function ackOne(row, address, book) {
 
   const upTo = new Date(newest.at).toISOString();
 
-  return `read: ${address} ${row.space} / ${row.tab}, up to ${upTo}${marked}`;
+  return `read: ${address} ${placeOf(row)}, up to ${upTo}${marked}`;
 }
 
 export function away(argv) {
@@ -1104,7 +1105,7 @@ async function tidyEvery(argv) {
     }
 
     if (trouble) {
-      process.stdout.write(`${stamp} stderr: ${trouble.split('\n').join(' | ')}\n`);
+      process.stdout.write(`${stamp} stderr: ${printable(trouble).split('\n').join(' | ')}\n`);
     }
 
     await delay(interval);
