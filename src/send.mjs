@@ -696,7 +696,13 @@ export async function send(argv, run) {
   const requested = stripHcPrefix(target);
   const detail = requested.includes('/') ? null : hcGet(requested);
   const address = detail?.address || requested;
-  const base = { from: senderOf(), target: address, text };
+  const base = {
+    from: senderOf(),
+    target: address,
+    text,
+    // On every record of this send: the drainer and `herd resend` check it again.
+    ...(expectSession ? { expected: expectSession } : {}),
+  };
 
   if (process.env.HERD_RESEND_OF) {
     base.resendOf = process.env.HERD_RESEND_OF;
@@ -722,7 +728,7 @@ export async function send(argv, run) {
     if (live?.id !== expectSession) {
       const held = live?.id ? `session ${live.id.slice(0, 8)}` : 'no session herd can read';
       const reason = `refused: ${address} holds ${held}, not ${expectSession}; nothing was typed`;
-      const id = refuse(base, reason, { expected: expectSession, session: live?.id ?? null });
+      const id = refuse(base, reason, { session: live?.id ?? null });
 
       process.exitCode = 1;
 
@@ -759,8 +765,6 @@ export async function send(argv, run) {
 
   const fields = {
     ...base,
-    // Kept for a held send: the drainer checks it again before it types.
-    ...(expectSession ? { expected: expectSession } : {}),
     program: session?.program ?? programOf(detail?.foreground, detail),
     session: session?.id ?? null,
     transcript: mark?.path ?? null,

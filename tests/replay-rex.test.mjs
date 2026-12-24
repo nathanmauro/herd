@@ -1196,6 +1196,45 @@ test('send on rex without a receipt says unconfirmed and logs it; it never types
   assert.ok(!again.calls.some((c) => c.includes('block.event')));
 });
 
+test('resend on rex keeps the expected session, and types nothing into another one', (t) => {
+  const env = replayHome(t);
+
+  seedClaude(env.home);
+
+  const pasted = join(env.home, 'pasted-expect.flag');
+  const submitted = join(env.home, 'submitted-expect.flag');
+  const calls = [
+    ...rexWindowCalls(CLAUDE_PROCESS),
+    captureVt(COMPOSER, { whenExists: submitted }),
+    captureVt('──────────\n❯ hello\n──────────\n', { whenExists: pasted }),
+    captureVt(COMPOSER),
+    { ...call('rex', paste('hello'), '{}'), touch: pasted },
+    { ...call('rex', enter, ''), touch: submitted },
+  ];
+  const rexHerd = (...argv) => runHerd(env, ['--backend', 'rex', ...argv], { calls });
+  const pastes = (out) => out.calls.filter((c) => c.includes('block.event')).length;
+
+  const first = rexHerd('send', '--expect-session', A, 'rex:b10c0001', 'hello');
+
+  assert.equal(pastes(first), 1, first.stdout);
+
+  const [sent] = sendLog(env.home);
+
+  assert.equal(sent.expected, A);
+
+  // The block now holds another conversation.
+  writeFileSync(
+    join(env.home, '.claude/sessions', `${CLAUDE_PID}.json`),
+    JSON.stringify({ sessionId: B, cwd: '/fixture/atlas' })
+  );
+
+  const again = rexHerd('resend', sent.id);
+
+  assert.equal(again.status, 1);
+  assert.match(again.stdout, /could not verify the expected session/);
+  assert.equal(pastes(again), 0);
+});
+
 test('send on rex refuses a shell, and a composer addressed to a teammate', (t) => {
   const env = replayHome(t);
 

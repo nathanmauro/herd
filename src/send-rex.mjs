@@ -454,6 +454,8 @@ export async function rexSend(
     },
     target: address,
     text,
+    // On every record of this send, so `herd resend` can repeat the check.
+    ...(expectSession ? { expected: expectSession } : {}),
   };
 
   if (process.env.HERD_RESEND_OF) {
@@ -517,7 +519,6 @@ export async function rexSend(
 
   if (expectSession && session?.id !== expectSession) {
     return refuse(base, 'refused: could not verify the expected session. Nothing was typed.', {
-      expected: expectSession,
       session: session?.id ?? null,
     });
   }
