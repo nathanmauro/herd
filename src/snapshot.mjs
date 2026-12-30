@@ -377,7 +377,11 @@ export function snapshotLines(snap, file) {
   const herdCmd =
     snap.backend && snap.backend !== 'herdr' ? `herd --backend ${snap.backend}` : 'herd';
 
-  lines.push('', `after a restart: ${herdCmd} restore (dry run), then ${herdCmd} restore --apply`);
+  // A bare restore reads the latest Herdr snapshot even when restoring into Rex.
+  const from = snap.backend === 'rex' ? ` --from ${shownQuote(file)}` : '';
+  const restore = `${herdCmd} restore${from}`;
+
+  lines.push('', `after a restart: ${restore} (dry run), then ${restore} --apply`);
 
   return lines;
 }

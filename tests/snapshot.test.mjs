@@ -429,14 +429,14 @@ test('snapshot and restore preserve --backend rex in copy-paste hints and collap
     entries: [...entries, pending],
     skipped: [],
   };
-  const lines = snapshotLines(snap, pathJoin(dir, 's.json')).join('\n');
+  const file = pathJoin(dir, 'saved here.json');
+  const lines = snapshotLines(snap, file).join('\n');
 
   assert.match(lines, /status unknown/);
   assert.doesNotMatch(lines, /· null/);
-  assert.match(
-    lines,
-    /after a restart: herd --backend rex restore \(dry run\), then herd --backend rex restore --apply/
-  );
+  const restore = `herd --backend rex restore --from ${shellQuote(file)}`;
+
+  assert.ok(lines.includes(`${restore} (dry run), then ${restore} --apply`));
 
   mkdirp(dir);
   write(pathJoin(dir, '2026-11-30T11-00-00Z.json'), JSON.stringify(snap));
