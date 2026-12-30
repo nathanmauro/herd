@@ -188,3 +188,20 @@ test('a configured launch policy cannot be silently skipped', (t) => {
   assert.match(out.stdout, /guard failed/);
   assert.deepEqual(out.calls, []);
 });
+
+test('a send without an address or message cannot report success', (t) => {
+  const env = replayHome(t);
+
+  for (const [backend, address] of [
+    ['rex', 'rex:abcde123'],
+    ['herdr', 't1'],
+  ]) {
+    for (const options of [[], [address, '--', '']]) {
+      const out = runHerd(env, ['--backend', backend, 'send', ...options], { calls: [] });
+
+      assert.equal(out.status, 2, out.stdout);
+      assert.match(out.stdout, /usage: herd send/);
+      assert.deepEqual(out.calls, []);
+    }
+  }
+});

@@ -437,6 +437,8 @@ export async function rexSend(
   }
 
   if (!address || !text) {
+    process.exitCode = 2;
+
     return SEND_USAGE;
   }
 

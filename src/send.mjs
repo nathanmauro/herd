@@ -690,6 +690,8 @@ export async function send(argv, run) {
   }
 
   if (!target || !text) {
+    process.exitCode = 2;
+
     return SEND_USAGE;
   }
 
