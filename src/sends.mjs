@@ -424,45 +424,37 @@ function foldedLine(folded) {
 }
 
 function parseResendArgs(argv) {
+  const usage = { error: 'usage: herd resend <id> [--to <t>] [--lead] [--resume] [--force]' };
   let id = null;
   let to = null;
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
 
-    if (arg === '--to') {
-      const next = argv[i + 1];
+    if (arg === '--to' || arg.startsWith('--to=')) {
+      const value = arg === '--to' ? argv[++i] : arg.slice(5);
 
-      if (next === undefined || next.startsWith('--')) {
-        return { error: 'usage: herd resend <id> [--to <t>] [--lead] [--resume] [--force]' };
-      }
-
-      to = next;
-      i++;
-      continue;
-    }
-
-    if (arg.startsWith('--to=')) {
-      const value = arg.slice(5);
-
-      if (!value) {
-        return { error: 'usage: herd resend <id> [--to <t>] [--lead] [--resume] [--force]' };
+      if (to !== null || !value || value.startsWith('-') || /\s/.test(value)) {
+        return usage;
       }
 
       to = value;
       continue;
     }
 
-    if (arg.startsWith('--')) {
+    if (['--lead', '--resume', '--force'].includes(arg)) {
       continue;
     }
 
-    if (id === null) {
-      id = arg;
+    // A typo in --to must never fall back to the original destination.
+    if (id !== null || arg.startsWith('-')) {
+      return usage;
     }
+
+    id = arg;
   }
 
-  return { id, to, error: null };
+  return id ? { id, to, error: null } : usage;
 }
 
 // Only on an explicit ask: the same text to the same target (or --to <t>), logged as a new send
