@@ -67,6 +67,7 @@ Pass the latter as `--expect-session` before the address. Use `--` to separate t
 from options. If the expected identity is missing or disagrees, Herd refuses the send. A held
 message is checked again before Herd types it: another session refuses it, and one Herd can't read
 keeps it waiting. `herd resend` repeats the check unless you name a target with `--to`.
+Even when you give the original address, `--to` drops the check and prints a warning.
 T3 threads have their own identity and reject this terminal-only option.
 
 ```sh
@@ -79,10 +80,11 @@ herd --backend herdr send --expect-session "$session" "$address" -- "$message"
 was attempted, `queued` means input is waiting and `accepted` means a matching intake was
 observed. `held` means a Herdr target had a dialog open, such as a question picker: nothing
 was typed, and a background drainer types the message once the dialog closes (it fails after
-24 hours, and says what it was still waiting for). Never resend a held message. `herd sends --ack <send-id>` cancels one, unless Herd is
-already typing it. A timeout can leave a delivery uncertain. Check the
-conversation before choosing
-`herd resend <send-id>`. T3 checks the thread directly and keeps no entry in this log.
+24 hours, and says what it was still waiting for). Herd refuses to resend a held message.
+`herd sends --ack <send-id>` cancels one unless delivery has started. A timeout or interruption
+can leave a delivery uncertain. Check the conversation before choosing `herd resend <send-id>`.
+T3 checks the latest user message against the returned message ID and text. It keeps no entry in
+this log. If it can't confirm a match, check the thread before trying again.
 
 `send --resume` relaunches an agent that has quit. It reads the session ID from the resume line on
 screen. On Rex it takes the launch flags from the newest snapshot that has the session, never from the
@@ -165,7 +167,9 @@ goes through these checks in order:
 Three kinds of child process aren't work: Claude Code's git watcher, two helpers Codex starts for
 itself and its computer use client, and MCP servers. Tidy goes by the name of the program, script,
 module or package a child runs: `npx mcp-remote`, `uvx mcp-server-git`, `node mcp-server.mjs`,
-`python -m mcp_server_git` and `docker run -i mcp/github` are servers. A folder name or an argument doesn't count, so a job in
+`python -m mcp_server_git`, `npx @modelcontextprotocol/server-filesystem` and
+`docker run -i mcp/github` are servers. `mcp run` can run a user script and counts as work.
+A folder name or an argument doesn't count, so a job in
 `/code/weather-mcp` is work. Anything tidy can't place is work too. That includes real servers such as
 `node ./mcp/server.mjs`, which hold their session open, and any command line that runs over several
 lines.
@@ -245,7 +249,9 @@ compress its own to `.jsonl.zst`, which search doesn't read and the logged path 
 
 `herd snapshot` saves resumable metadata. `herd restore` previews the launch commands.
 `restore --apply` opens sessions. Review the saved paths and launch arguments first and
-only use snapshots you trust.
+only use snapshots you trust. The backend chooses where sessions open. Without `--from FILE`,
+restore reads the newest Herdr snapshot, even when opening in Rex. To restore a Rex snapshot,
+use the `--from` command printed when you saved it.
 
 On Rex, Herd refuses a session or window name that starts with a dash, because `rex` would read it as
 an option. That includes a folder name `herd new` would use for the session, so pass `--space`.

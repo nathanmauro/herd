@@ -205,3 +205,13 @@ test('a send without an address or message cannot report success', (t) => {
     }
   }
 });
+
+test('help names the live tools before the first command', (t) => {
+  const env = replayHome(t);
+  const out = runHerd(env, ['--help'], { calls: [] });
+
+  assert.match(out.stdout, /macOS/);
+  assert.match(out.stdout, /hc.*herdr-app/);
+  assert.match(out.stdout, /T3 Code.*t3/);
+  assert.deepEqual(out.calls, []);
+});

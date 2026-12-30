@@ -8,6 +8,11 @@ Herd is a CLI for sessions in **Rex**, **Herdr** and **T3 Code**. You can keep a
 running in one terminal, check on Claude in another and pick up a thread in T3. Each session
 stays where you started it.
 
+**The demo needs Node.js 22 or later.** It needs no accounts or agent apps. For live sessions
+you also need Rex, Herdr or T3 Code running. The live adapters are tested on macOS. You can use
+Claude Code or Codex independently. Set up and sign in to the agent you want to use. Herd needs
+no separate account.
+
 ```text
 HERD   DEMO   /   5 sessions
 
@@ -42,12 +47,19 @@ npm install --save-dev @nathanmauro/herd
 ./node_modules/.bin/herd demo
 ```
 
-The examples below use `herd` for brevity. If you already have a command by that name,
-use `./node_modules/.bin/herd` explicitly. From a source checkout, use `node src/herd.mjs`.
+The examples below use `herd` for brevity. A project install gives you
+`./node_modules/.bin/herd`. Use that path in place of `herd` so you run this copy.
+From the root of a source checkout, use `node src/herd.mjs`. No install step is needed.
+
+Run `herd --help` for the command list. To remove the project copy, run
+`npm uninstall --save-dev @nathanmauro/herd`. npm keeps its cache and can leave project files
+and empty directories. Neither uninstalling nor removing a checkout clears Herd's
+[local data](docs/cli.md#local-data), including saved messages.
 
 ## Start with the tools you use
 
-Live adapters are developed and tested on **macOS**. You only need the backend you want to use.
+Choose one row. The app and its command-line tools are separate from the Herd package.
+With the default settings, running `herd` alone asks Herdr for a list.
 
 | Tool    | What Herd talks to                                                          | First command         |
 | ------- | --------------------------------------------------------------------------- | --------------------- |
@@ -55,10 +67,17 @@ Live adapters are developed and tested on **macOS**. You only need the backend y
 | Herdr   | Herdr Core through `hc` and the desktop app through `herdr-app`             | `herd overview herdr` |
 | T3 Code | The running T3 Code app and its `~/.t3/bin/t3` launcher                     | `herd overview t3`    |
 
+The Rex adapter targets API revision 31. For Herdr, check that `hc ls --json` and
+`herdr-app ls` both work. For T3, open the app first. It must support temporary MCP sessions.
+Minimum app releases are unverified. See the [CLI guide](docs/cli.md#configuration) for local
+tools used to read process and session details. On Rex and Herdr, `herd new` starts Claude Code
+by default. Use `herd new . -- codex` to start Codex instead. Check that your chosen command
+works in the target terminal first. An opened tab alone doesn't tell you the agent started.
+
 ```sh
 herd overview                      # Rex and Herdr together
 herd overview rex herdr t3 --fresh # Include T3 and bypass the terminal caches
-herd --backend rex ls --json       # Detailed rows for one tool
+herd --backend rex ls --fresh --json # Detailed rows for one tool
 herd --backend rex backend         # Ask what this adapter supports
 ```
 
@@ -78,17 +97,20 @@ herd --backend rex last rex:a71a5002
 herd --backend rex read rex:a71a5002 --lines 24
 ```
 
-Before sending, check the `session` field in a fresh `ls --json` row. You can require that same
-agent session to still own the terminal when Herd checks it for delivery. If the message has to wait
-for a dialog to close, Herd checks again before typing it.
+Before sending, set `address` and `session` from the **same** fresh row. Use the full session ID.
+If it is missing, Herd can't verify the conversation. Tab names can repeat. Replace both example
+values below. On Herdr, if a dialog delays delivery, Herd checks the session again when it closes.
 
 ```sh
+address='rex:a71a5002'
+session='replace-with-the-full-session-id'
 herd --backend rex send --expect-session "$session" "$address" -- "Which test failed?"
 herd --backend rex sends --unconfirmed
 ```
 
 An accepted message means the agent took the input. It may still be working on the answer.
-Herd never automatically resends an unconfirmed message.
+Herd never automatically resends an unconfirmed message. Check the conversation before you
+[retry a send](docs/cli.md#addressing). Naming a target with `resend --to` drops the session check.
 
 ## Know what can change
 
