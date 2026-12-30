@@ -142,3 +142,10 @@ test('T3 refuses unsupported guards and keeps literal message text intact', asyn
   await commands.send(['t3:a', '--', '--lead', 'is text']);
   assert.deepEqual(calls, [['send', ['thread-native-1', '--lead', 'is text']]]);
 });
+
+test('a bare t3: cannot select the only thread for a send', async () => {
+  const { io, shared, calls } = fakes();
+
+  await assert.rejects(t3Commands(shared, io).send(['t3:', '--', 'hello']), { code: 2 });
+  assert.deepEqual(calls, []);
+});

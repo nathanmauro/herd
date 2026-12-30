@@ -38,7 +38,15 @@ const IMPORTED = /^import:claude[^:]*:([0-9a-f-]{36})$/i;
 /** The Claude session a T3 thread resumes, or null for a native thread. */
 export const claudeSessionOf = (threadId) => IMPORTED.exec(threadId)?.[1] ?? null;
 
-const stripped = (address) => address.replace(/^t3:/, '');
+function stripped(address) {
+  const id = address.replace(/^t3:/i, '');
+
+  if (!id || id.startsWith('-') || /\s/.test(id)) {
+    throw new Refusal('give a thread ID after t3: (see herd overview t3)', 2);
+  }
+
+  return id;
+}
 
 // T3 down is a backend error, never an empty list.
 async function t3Call(use) {
