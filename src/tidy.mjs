@@ -330,7 +330,10 @@ const SERVER_PACKAGE = /[-_]mcp$/i;
 // take a value, which would then read as the package. A path names a folder, not a package, and
 // npx reads "packages/weather-mcp" as one; only a scope brings a slash.
 const PACKAGE_RUN =
-  /^(?:\S*\/)?(?:npx|bunx|uvx|npm exec|uv run|uv tool (?:uvx|run))(?: (?:-y|--yes|--))* ((?:@[\w.-]+\/)?\w[^\s/:]*)(?= |$)/;
+  /^(?:\S*\/)?(?:npx|bunx|bun x|uvx|npm exec|pnpm dlx|yarn dlx|uv run|uv tool (?:uvx|run))(?: (?:-y|--yes|--))* ((?:@[\w.-]+\/)?\w[^\s/:]*)(?= |$)/;
+// With --from, the package and the executable can differ. Require the same server name.
+const UV_FROM = /^(?:\S*\/)?uvx --from (mcp-server-[\w.-]+) \1(?= |$)/;
+const MCP_PACKAGE = /^@modelcontextprotocol\/server-[\w.-]+(?:@[\w.-]+)?$/;
 const MODULE_RUN = /^(?:\S*\/)?python[\d.]* -m (\S+)/i;
 const SCRIPT_RUN = /^(?:\S*\/)?(?:node|bun|python[\d.]*) ([^\s-]\S*)/i;
 
@@ -354,12 +357,15 @@ export function isMcpServer(command) {
     return false;
   }
 
-  const packaged = PACKAGE_RUN.exec(command)?.[1];
+  const packaged = PACKAGE_RUN.exec(command)?.[1] ?? UV_FROM.exec(command)?.[1];
 
   if (packaged) {
     const name = basename(packaged).replace(/(?!^)@.*$/, '');
 
-    return [SERVER_NAME, SERVER_FAMILY, SERVER_PACKAGE].some((shape) => shape.test(name));
+    return (
+      MCP_PACKAGE.test(packaged) ||
+      [SERVER_NAME, SERVER_FAMILY, SERVER_PACKAGE].some((shape) => shape.test(name))
+    );
   }
 
   const module = MODULE_RUN.exec(command)?.[1];

@@ -1968,3 +1968,27 @@ test('mcp run keeps the session open even behind a runner', (t) => {
     assert.match(busyWorkOf(row, detail, tools) ?? '', /^processes:/, command);
   }
 });
+
+test('tidy recognizes named MCP packages without treating arbitrary jobs as servers', () => {
+  for (const program of [
+    'npx -y @modelcontextprotocol/server-filesystem /fixture',
+    'npm exec -- @modelcontextprotocol/server-memory@latest',
+    'pnpm dlx @modelcontextprotocol/server-everything',
+    'yarn dlx weather-mcp',
+    'bun x mcp-remote https://example.org',
+    'uvx --from mcp-server-git mcp-server-git',
+  ]) {
+    assert.equal(isSessionPlumbing(program), true, program);
+  }
+
+  for (const program of [
+    'npx @example/server-filesystem',
+    'npx @modelcontextprotocol/build',
+    'pnpm run weather-mcp',
+    'yarn dlx --package weather-mcp train',
+    'uvx --from mcp-server-git train',
+    'node /code/@modelcontextprotocol/server-filesystem/build.mjs',
+  ]) {
+    assert.equal(isSessionPlumbing(program), false, program);
+  }
+});
