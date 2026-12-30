@@ -1949,3 +1949,22 @@ test('the unattended log keeps settles and the settle-first summary', () => {
   assert.ok(lines.some((line) => /t1 .*->\s+closed$/.test(line)));
   assert.match(lines.at(-1), /^tidy --auto: settled 3, closed 1, failed 0/);
 });
+
+test('mcp run keeps the session open even behind a runner', (t) => {
+  const box = scratch(t);
+  const row = { session: 's1', program: 'codex' };
+  const detail = { foreground: { pid: 42 } };
+
+  for (const command of [
+    'mcp run task.py',
+    '/usr/local/bin/mcp run task.py',
+    'python -m mcp run task.py',
+    'uvx mcp run task.py',
+    'uv run mcp run task.py',
+    'node /code/node_modules/.bin/mcp run check',
+  ]) {
+    const tools = { pgrep: box.script('pgrep', `echo '9 ${command}'`) };
+
+    assert.match(busyWorkOf(row, detail, tools) ?? '', /^processes:/, command);
+  }
+});

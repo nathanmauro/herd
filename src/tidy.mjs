@@ -345,6 +345,11 @@ const IN_BIN = /\/\.?bin\/[^/]+$/;
  * /code/weather-mcp is work, and so is anything this can't place.
  */
 export function isMcpServer(command) {
+  // The mcp CLI can run a user script. Its name alone cannot clear that work for closing.
+  if (/(?:^|[ /])mcp(?:\.[cm]?[jt]s|\.py)?\s+run(?:\s|$)/i.test(command)) {
+    return false;
+  }
+
   const packaged = PACKAGE_RUN.exec(command)?.[1];
 
   if (packaged) {
