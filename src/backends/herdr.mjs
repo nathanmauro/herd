@@ -32,6 +32,10 @@ export function parseHcError(error) {
 }
 
 export function hcErrorMessage(error) {
+  if (error.code === 'ENOENT') {
+    return `put ${error.path} on PATH and start Herdr, or try herd demo offline`;
+  }
+
   return (
     parseHcError(error)?.message ||
     error?.stderr?.toString().trim() ||

@@ -214,3 +214,22 @@ test('a session id never masks a cross-backend send target', (t) => {
   assert.equal(result.status, EXIT.wrongBackend);
   assert.deepEqual(result.calls, []);
 });
+
+test('a missing Herdr tool gives a first step instead of a spawn error', (t) => {
+  const env = replayHome(t);
+  const args = ['--backend', 'herdr', 'ls', '--fresh'];
+  const path = join(env.home, 'empty');
+  const missing = runHerd(env, args, { calls: [] }, { PATH: path });
+
+  assert.equal(missing.status, 5);
+  assert.match(missing.stdout, /hc.*PATH/);
+  assert.doesNotMatch(missing.stdout, /spawnSync|ENOENT/);
+
+  mkdirSync(path);
+  writeFileSync(join(path, 'hc'), '#!/bin/sh\necho \'{"terminals":[]}\'\n', { mode: 0o755 });
+  const app = runHerd(env, args, { calls: [] }, { PATH: path });
+
+  assert.equal(app.status, 5);
+  assert.match(app.stdout, /herdr-app.*PATH/);
+  assert.doesNotMatch(app.stdout, /spawnSync|ENOENT/);
+});
