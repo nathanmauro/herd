@@ -1,6 +1,6 @@
 import { statSync } from 'node:fs';
 import { basename } from 'node:path';
-import { Refusal, flags, stripHcPrefix } from './backend.mjs';
+import { Refusal, addressBackend, flags, stripHcPrefix } from './backend.mjs';
 import * as herdr from './backends/herdr.mjs';
 import { deepLines, deepOf, deepSummary } from './deep.mjs';
 import { ago, clipped, lastWords } from './fleet.mjs';
@@ -11,6 +11,10 @@ import { readTail, sessionOf, transcriptOf } from './transcripts/transcript.mjs'
 
 // Enough transcript tail to hold the last exchange without reading a whole long session.
 const TAIL_BYTES = 768 * 1024;
+
+function inspectCommand(address, op) {
+  return `herd --backend ${addressBackend(address)} ${op} ${address}`;
+}
 
 // The decoded human and assistant rows at the end of a transcript, in file order.
 function tailRows(path) {
@@ -59,7 +63,7 @@ export function last(argv, sessionFor = sessionOf, { stripHc = false } = {}) {
   const path = session ? transcriptOf(session) : null;
 
   if (!path) {
-    return `${address}: no transcript (not a Claude, Antigravity or Codex session); try herd read ${address}`;
+    return `${address}: no local transcript found. Try ${inspectCommand(address, 'read')}`;
   }
 
   const { asked, said } = lastWords(tailRows(path));
@@ -77,7 +81,7 @@ export function last(argv, sessionFor = sessionOf, { stripHc = false } = {}) {
   const busy = session.program === 'claude' ? deepSummary(deepOf(path), Date.now()) : [];
 
   if (busy.length) {
-    lines.push(...busy, `more: herd deep ${address}`);
+    lines.push(...busy, `more: ${inspectCommand(address, 'deep')}`);
   }
 
   return lines.join('\n');
@@ -96,7 +100,7 @@ export function deep(argv, sessionFor = sessionOf, { stripHc = false } = {}) {
   const path = session ? transcriptOf(session) : null;
 
   if (!path || session.program !== 'claude') {
-    return `${address}: not a Claude session with a transcript; try herd last ${address}`;
+    return `${address}: no local Claude transcript. Try ${inspectCommand(address, 'last')}`;
   }
 
   const head = `${address} · ${oneLine(session.name || basename(session.cwd))} · ${session.id.slice(0, 8)}`;

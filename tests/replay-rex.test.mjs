@@ -1812,3 +1812,23 @@ test('restore into rex leaves out a codex session: herd cannot rule out it runni
 
   assert.match(out.stdout, /skip atlas \/ cx: codex keeps no per-process session record/);
 });
+
+test('missing transcript hints stay on Rex and lead to a readable screen', (t) => {
+  const env = replayHome(t);
+  const address = 'rex:b10c0001';
+  const fixture = { calls: [...rexWindowCalls(CLAUDE_PROCESS), capture('a live screen')] };
+
+  for (const [op, next] of [
+    ['last', 'read'],
+    ['deep', 'last'],
+  ]) {
+    const out = runHerd(env, ['--backend', 'rex', op, address], fixture);
+
+    assert.equal(out.status, 0, out.stdout);
+    assert.ok(out.stdout.includes(`herd --backend rex ${next} ${address}`), out.stdout);
+  }
+
+  const screen = runHerd(env, ['--backend', 'rex', 'read', address], fixture);
+
+  assert.match(screen.stdout, /a live screen/);
+});
