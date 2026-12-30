@@ -1086,12 +1086,18 @@ export function tidy(argv) {
   return text;
 }
 
-// A unattended run's log entry: what it closed or failed on, and its summary line. Skips stay
+// An unattended run's log entry: what it closed or failed on, and its summary line. Skips stay
 // out; `herd tidy` shows them on demand.
-export function autoLogLines(text) {
+export function autoLogLines(text, status = 0) {
   const acted = /->\s+(closed|settled|put away|failed|not done)|^stopped:|^tidy --auto:|^skips:/;
+  const lines = text.split('\n').filter((line) => acted.test(line.trim()));
 
-  return text.split('\n').filter((line) => acted.test(line.trim()));
+  // A missing backend fails before there is a plan. The CLI prints the reason on stdout.
+  if (status !== 0 && !lines.length) {
+    return [printable(text.trim().split('\n')[0]) || 'tidy failed before reporting a result'];
+  }
+
+  return lines;
 }
 
 /**
@@ -1127,7 +1133,7 @@ async function tidyEvery(argv) {
       timeout: 5 * 60 * 1000,
     });
     const stamp = new Date().toISOString();
-    const lines = autoLogLines(run.stdout ?? '');
+    const lines = autoLogLines(run.stdout ?? '', run.status);
     const trouble = run.error?.message ?? run.stderr?.trim();
 
     const fallback = woke

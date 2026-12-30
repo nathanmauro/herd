@@ -1992,3 +1992,11 @@ test('tidy recognizes named MCP packages without treating arbitrary jobs as serv
     assert.equal(isSessionPlumbing(program), false, program);
   }
 });
+
+test('the tidy loop shows a failed listing instead of claiming it looked', () => {
+  const message = 'herdr is not running or unreadable (put hc on PATH)';
+
+  assert.deepEqual(autoLogLines(message, 5), [message]);
+  assert.deepEqual(autoLogLines('no old sessions to tidy', 0), []);
+  assert.deepEqual(autoLogLines('stopped: no hook', 1), ['stopped: no hook']);
+});
