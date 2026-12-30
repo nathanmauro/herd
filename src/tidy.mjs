@@ -53,6 +53,10 @@ function carry(plan, [verb, done], dry) {
 
   out.push(...plan.refused.map((r) => `refused ${r.address}: ${r.why}`));
 
+  if (plan.refused.length) {
+    process.exitCode = 1;
+  }
+
   return out.join('\n') || 'nothing to do';
 }
 

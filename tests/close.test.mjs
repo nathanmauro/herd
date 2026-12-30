@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
+import { call, replayHome, runHerd } from './fixtures/replay-env.mjs';
 
 const herd = fileURLToPath(new URL('../src/herd.mjs', import.meta.url));
 
@@ -113,4 +114,18 @@ test('close on Herdr succeeds when the in-use session is a Rex pane and accepts 
 
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.match(readFileSync(join(home, 'acts'), 'utf8'), /^do tab\.close .*tab7/);
+});
+
+test('a refused Herdr close returns failure and leaves other tabs alone', (t) => {
+  const env = replayHome(t);
+  const calls = [
+    call('protect-hook', [], { phase: 'off' }),
+    call('hc', ['ls', '--json'], { terminals: [] }),
+    call('herdr-app', ['ls'], { spaces: [] }),
+  ];
+  const result = runHerd(env, ['close', 't99'], { calls });
+
+  assert.match(result.stdout, /refused t99/);
+  assert.equal(result.status, 1);
+  assert.ok(!result.calls.some(([, command]) => command === 'do'));
 });
