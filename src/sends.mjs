@@ -5,6 +5,7 @@ import { sessionOf, transcriptOf } from './transcripts/transcript.mjs';
 import { EXIT, addressBackend } from './backend.mjs';
 import * as rexMod from './backends/rex.mjs';
 import { liveClaudeSessions } from './liveness.mjs';
+import { oneLine } from './print.mjs';
 import {
   PENDING,
   ack,
@@ -553,6 +554,10 @@ export async function resendCommand(
   // The sender's condition holds for the second try too; naming a target with --to drops it.
   if (old.expected && !to) {
     flags.push('--expect-session', old.expected);
+  } else if (old.expected) {
+    process.stderr.write(
+      `warning: --to ${oneLine(to)} retries without --expect-session ${oneLine(old.expected)}\n`
+    );
   }
 
   // `--` keeps a saved text that ends in a flag-like word from reading as a misplaced flag.

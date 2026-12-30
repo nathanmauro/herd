@@ -58,3 +58,16 @@ test('resend cannot send a second copy while the first still waits', (t) => {
   assert.match(result.stdout, /still held.*sends --ack s1/);
   assert.deepEqual(result.calls, []);
 });
+
+test('resend warns only when --to drops a saved session check', (t) => {
+  const resend = retry(t, { expected: 'first-session' });
+  const same = resend();
+
+  assert.match(same.stdout, /refused/);
+  assert.equal(same.stderr, '');
+  const moved = resend('--to=t8');
+
+  assert.match(moved.stderr, /--to.*t8.*without.*--expect-session first-session/);
+  assert.equal(moved.calls.filter(([, op]) => op === 'send').length, 1);
+  assert.equal(retry(t)('--to', 't8').stderr, '');
+});
