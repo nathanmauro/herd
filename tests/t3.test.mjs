@@ -1,3 +1,6 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { call, replayHome, runHerd } from './fixtures/replay-env.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -112,4 +115,37 @@ test('payloadsOf reads plain JSON and SSE bodies', () => {
   assert.deepEqual(payloadsOf('event: message\ndata: {"id":2}\n\n', 'text/event-stream'), [
     { id: 2 },
   ]);
+});
+
+test('a T3 send cannot use an earlier copy of the text as its receipt', (t) => {
+  const env = replayHome(t);
+  const home = join(env.home, '.t3');
+  const runtime = { pid: process.pid, origin: 'https://example.invalid' };
+  const old = { id: 'old', role: 'user', text: 'go' };
+  const sent = { messageId: 'new', delivery: 'queued' };
+
+  mkdirSync(join(home, 'userdata'), { recursive: true });
+  writeFileSync(join(home, 'userdata/server-runtime.json'), JSON.stringify(runtime));
+
+  function send(messages) {
+    const calls = [
+      call('t3', ['thread', 'send', UUID, '-', '--json'], sent),
+      call('t3', ['thread', 'show', UUID, '--messages', '20', '--json'], { messages }),
+    ];
+    const result = runHerd(
+      env,
+      ['--backend', 't3', 'send', 't3:' + UUID, '--', 'go'],
+      { calls },
+      { T3_BIN: join(env.bin, 't3') }
+    );
+
+    assert.equal(result.status, 0, result.stdout);
+    assert.equal(result.calls.filter((c) => c[2] === 'send').length, 1);
+
+    return result.stdout;
+  }
+
+  assert.match(send([old]), /unconfirmed/);
+  assert.match(send([old, { ...old, text: 'wait' }]), /unconfirmed/);
+  assert.match(send([{ ...old, id: 'new' }]), /queued, in the thread/);
 });

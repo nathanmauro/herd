@@ -474,12 +474,27 @@ async function send(argv) {
   serverOrigin();
   const threadId = await threadOf(address, { strict: true });
   const sent = t3json(['thread', 'send', threadId, '-'], text);
-  const { messages } = show(threadId, 20);
-  const landed = messages.some((m) => m.role === 'user' && m.text?.trim() === text.trim());
   const delivery = sent.delivery ?? sent.status ?? 'accepted';
+  let latest;
+
+  try {
+    const { messages } = show(threadId, 20);
+
+    latest = messages.findLast((m) => m.role === 'user');
+  } catch {
+    // The send already ran. A failed read-back cannot tell us it failed.
+  }
+
+  const landed =
+    sent.messageId &&
+    (latest?.id ?? latest?.messageId) === sent.messageId &&
+    latest.text?.trim() === text.trim();
 
   if (!landed) {
-    return `${shortOf(threadId)}: server said ${delivery} (message ${sent.messageId ?? '?'}), but it is not in the thread yet; check herd t3 last ${shortOf(threadId)}`;
+    return (
+      `${shortOf(threadId)}: server said ${delivery} (message ${sent.messageId ?? '?'}), ` +
+      `delivery unconfirmed. Check herd t3 last ${threadId} before retrying.`
+    );
   }
 
   return `${shortOf(threadId)}: ${delivery}, in the thread (run ${sent.runId ?? '?'})`;
