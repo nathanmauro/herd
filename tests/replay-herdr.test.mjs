@@ -242,3 +242,25 @@ function restoreArgs() {
     space: 'sp1',
   };
 }
+
+test('Herdr sends refuse names and missing or mismatched terminals before typing', (t) => {
+  const env = replayHome(t);
+  const recorded = fixture();
+
+  recorded.calls.push(
+    call('hc', ['get', 'build', '--json'], DETAIL.t1),
+    call('hc', ['get', 't6', '--json'], DETAIL.t1),
+    {
+      ...call('hc', ['get', 't8', '--json'], '', 3),
+      stderr: JSON.stringify({ error: { kind: 'not_found', message: 'no terminal' } }),
+    }
+  );
+
+  for (const target of ['build', 't6', 't8', 't9']) {
+    const out = runHerd(env, ['send', target, '--', 'hello'], recorded);
+
+    assert.ok(out.status, out.stdout);
+    assert.match(out.stdout, /nothing was typed/);
+    assert.ok(!out.calls.some(([, command]) => command === 'send'), target);
+  }
+});

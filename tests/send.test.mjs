@@ -362,7 +362,7 @@ test('a send whose hc cannot start fails at once', (t) => {
   const result = spawnSync(herd, ['send', 't18', 'hello'], { env, encoding: 'utf8' });
   const rows = outbox({ home });
 
-  assert.match(result.stdout, /hc could not start \(ENOENT/);
+  assert.match(result.stdout, /cannot verify t18.*hc.*PATH.*nothing was typed/);
   assert.equal(result.status, 1);
   assert.equal(rows.at(-1).state, 'failed');
 });

@@ -1,5 +1,6 @@
 import { parseSendArgs, SEND_USAGE } from './send-args.mjs';
 import { stripHcPrefix } from './backend.mjs';
+import { getTerminal } from './backends/herdr.mjs';
 // A terminal can accept a paste even when its foreground program leaves it in the composer.
 import { existsSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -692,10 +693,7 @@ export async function send(argv, run) {
     return SEND_USAGE;
   }
 
-  // A remote pid is unrelated to local transcript files. Keep the machine-qualified address.
-  const requested = stripHcPrefix(target);
-  const detail = requested.includes('/') ? null : hcGet(requested);
-  const address = detail?.address || requested;
+  const address = stripHcPrefix(target);
   const base = {
     from: senderOf(),
     target: address,
@@ -712,6 +710,27 @@ export async function send(argv, run) {
     const id = refuse(base, "refused: that's this session");
 
     return `refused: that's this session [${id}]`;
+  }
+
+  // A name can resolve to another tab between get and send. Require the address from ls.
+  // Remote PIDs cannot identify a local transcript. Keep the machine-qualified address.
+  let detail = null;
+
+  if (!address.includes('/')) {
+    try {
+      const result = getTerminal(address);
+
+      if (!result.ok || result.detail?.address !== address) {
+        throw new Error('use an exact terminal address from herd ls --fresh');
+      }
+
+      detail = result.detail;
+    } catch (e) {
+      const reason = `refused: cannot verify ${address} (${e.message}); nothing was typed`;
+      const id = refuse(base, reason);
+
+      return `${reason} [${id}]`;
+    }
   }
 
   // Checked here, against the pid in front now, not in the caller's older listing. A pane with
