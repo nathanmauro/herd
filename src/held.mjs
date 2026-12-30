@@ -10,7 +10,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { mark as markSend, sends, stateDir, textOfSend } from './outbox.mjs';
+import { claimHeld, mark as markSend, sends, stateDir, textOfSend } from './outbox.mjs';
 import {
   agentAbsent,
   bookmark,
@@ -233,7 +233,7 @@ async function release(held, run, now) {
   const options = { address, text, fields, session, mark, force: false, extra };
 
   // The looks above take a while; `herd sends --ack` may have cancelled it meanwhile.
-  if (!heldSends().some((s) => s.id === held.id)) {
+  if (!claimHeld(held.id, extra)) {
     return 'cancelled';
   }
 

@@ -850,9 +850,8 @@ export async function deliver(
   const dialog = problem ? dialogOf(problem) : null;
 
   if (dialog) {
-    if (!extra.deliveredAt) {
-      markSend(id, 'held', `hc refused, ${dialog}; nothing was typed`);
-    }
+    // Only an explicit refusal proves a released message is safe to hold again.
+    markSend(id, 'held', `hc refused, ${dialog}; nothing was typed`);
 
     return { held: true, why: dialog };
   }
@@ -912,7 +911,6 @@ export async function deliver(
     markSend(id, 'queued', queuedBy, { ...extra, ...on });
     observed = [observed, `queued (${queuedBy})`].filter(Boolean).join(', ');
   } else if (problem || extra.deliveredAt) {
-    // A released held send leaves `held` here even when hc said nothing: it is typed now.
     markSend(id, 'sent', problem ?? 'typed after its dialog closed', extra);
   }
 

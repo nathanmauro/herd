@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -17,6 +18,42 @@ function scratch(t) {
 const outbox = await import('../src/outbox.mjs');
 const { backfill, sendsInCommand } = await import('../src/backfill.mjs');
 const { ambientVerify, probeHerdr, probeOf, resendCommand } = await import('../src/sends.mjs');
+
+test('a stopped drainer never types a held message twice', (t) => {
+  const home = scratch(t);
+  const text = 'keep this '.repeat(7000);
+  const id = outbox.record({ target: 't7', text });
+
+  outbox.mark(id, 'held', 'dialog open');
+
+  // Stop just as the transport takes the text, before it returns a receipt.
+  const held = new URL('../src/held.mjs', import.meta.url);
+  const script = `
+    import { drainOnce } from '${held}';
+    await drainOnce((file, [command]) => {
+      if (command === 'send') {
+        process.exit(74);
+      }
+
+      return JSON.stringify({ address: 't7', state: 'live', text: '' });
+    });
+  `;
+  const run = () =>
+    spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+      env: { HOME: home, TMPDIR: home, HERD_STATE_DIR: outbox.stateDir() },
+      encoding: 'utf8',
+    });
+  const first = run();
+
+  assert.equal(first.status, 74, first.stderr);
+  assert.equal(run().status, 0, 'the next drainer attempted delivery again');
+  const [entry] = outbox.sends();
+
+  assert.equal(entry.state, 'sent');
+  assert.match(entry.evidence, /unconfirmed/);
+  assert.equal(outbox.textOfSend(id), text);
+  assert.equal(outbox.claimHeld(id, {}), false, 'a stale drainer cannot claim the same send');
+});
 
 test('the hc envelope is unwrapped before comparing', () => {
   assert.ok(

@@ -312,7 +312,10 @@ test('a picker that reopens before the send keeps it held', (t) => {
   assert.match(drained.stdout, /waiting  t7/);
   assert.equal(callsOf(result).filter((c) => c[0] === 'send').length, 2);
   assert.equal(rows.at(-1).state, 'held');
-  assert.equal(rows.filter((r) => r.event === 'state' && r.state === 'held').length, 1);
+  assert.deepEqual(
+    rows.map((r) => r.state),
+    ['sent', 'held', 'sent', 'held']
+  );
 });
 
 test('a send held past its limit fails, still with nothing typed', (t) => {

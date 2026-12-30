@@ -105,6 +105,16 @@ export function mark(id, state, evidence, extra = {}) {
   append({ event: 'state', id, at: new Date().toISOString(), state, evidence, ...extra });
 }
 
+// Only the first claim after a hold wins, even if two drainers read the same hold.
+// A crash from here on must leave an unconfirmed send, never an automatic retry.
+export function claimHeld(id, extra) {
+  const claim = randomBytes(12).toString('hex');
+
+  mark(id, 'sent', 'delivery started, acceptance unconfirmed', { ...extra, claim });
+
+  return sends().some((s) => s.id === id && s.state === 'sent' && s.claim === claim);
+}
+
 // Marks a send as seen and dealt with: `herd sends --unconfirmed` stops listing it. Its state
 // is unchanged, and a later receipt still moves it to accepted.
 export function ack(id, note = '') {
@@ -198,6 +208,7 @@ export function sends() {
     if (
       !send ||
       row.event !== 'state' ||
+      (row.claim && send.state !== 'held') ||
       send.state === 'accepted' ||
       (send.refused && send.state === 'failed')
     ) {
