@@ -49,3 +49,12 @@ test('resend refuses a mistyped or repeated destination before touching any tab'
     assert.deepEqual(result.calls, []);
   }
 });
+
+test('resend cannot send a second copy while the first still waits', (t) => {
+  const resend = retry(t, { state: 'held' });
+  const result = resend('--to', 't8', '--force');
+
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /still held.*sends --ack s1/);
+  assert.deepEqual(result.calls, []);
+});

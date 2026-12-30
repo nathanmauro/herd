@@ -491,6 +491,12 @@ export async function resendCommand(
     return `no send ${id ?? '(none given)'}: ${herdCmd(backend)} sends --all lists them`;
   }
 
+  if (old.state === 'held') {
+    process.exitCode = 1;
+
+    return `${id} is still held. Wait for delivery or cancel it with herd sends --ack ${id}`;
+  }
+
   if (old.state === 'accepted' && !argv.includes('--force')) {
     process.exitCode = 1;
 
