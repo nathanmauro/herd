@@ -1960,6 +1960,8 @@ test('mcp run keeps the session open even behind a runner', (t) => {
     '/usr/local/bin/mcp run task.py',
     'python -m mcp run task.py',
     'uvx mcp run task.py',
+    'uvx mcp@1.2.3 run task.py',
+    'npx mcp@latest run task.py',
     'uv run mcp run task.py',
     'node /code/node_modules/.bin/mcp run check',
   ]) {
