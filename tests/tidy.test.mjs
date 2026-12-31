@@ -1950,7 +1950,7 @@ test('the unattended log keeps settles and the settle-first summary', () => {
   assert.match(lines.at(-1), /^tidy --auto: settled 3, closed 1, failed 0/);
 });
 
-test('mcp run keeps the session open even behind a runner', (t) => {
+test('mcp run and mcp dev keep the session open even behind a runner', (t) => {
   const box = scratch(t);
   const row = { session: 's1', program: 'codex' };
   const detail = { foreground: { pid: 42 } };
@@ -1964,6 +1964,12 @@ test('mcp run keeps the session open even behind a runner', (t) => {
     'npx mcp@latest run task.py',
     'uv run mcp run task.py',
     'node /code/node_modules/.bin/mcp run check',
+    'mcp dev server.py',
+    'uvx mcp dev server.py',
+    'uv run mcp dev server.py',
+    'python -m mcp dev server.py',
+    '/usr/local/bin/mcp dev server.py',
+    'uvx mcp@1.2.3 dev server.py',
   ]) {
     const tools = { pgrep: box.script('pgrep', `echo '9 ${command}'`) };
 

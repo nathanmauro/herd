@@ -175,7 +175,8 @@ Three kinds of child process aren't work: Claude Code's git watcher, two helpers
 itself and its computer use client, and MCP servers. Tidy goes by the name of the program, script,
 module or package a child runs: `npx mcp-remote`, `uvx mcp-server-git`, `node mcp-server.mjs`,
 `python -m mcp_server_git`, `npx @modelcontextprotocol/server-filesystem` and
-`docker run -i mcp/github` are servers. `mcp run` can run a user script and counts as work.
+`docker run -i mcp/github` are servers. Both `mcp run` and `mcp dev` can run user scripts
+and count as work.
 A folder name or an argument doesn't count, so a job in
 `/code/weather-mcp` is work. Anything tidy can't place is work too. That includes real servers such as
 `node ./mcp/server.mjs`, which hold their session open, and any command line that runs over several

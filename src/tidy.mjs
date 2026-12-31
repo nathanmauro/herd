@@ -353,7 +353,7 @@ const IN_BIN = /\/\.?bin\/[^/]+$/;
  */
 export function isMcpServer(command) {
   // The mcp CLI can run a user script. Its name alone cannot clear that work for closing.
-  if (/(?:^|[ /])mcp(?:\.[cm]?[jt]s|\.py|@[^\s/]+)?\s+run(?:\s|$)/i.test(command)) {
+  if (/(?:^|[ /])mcp(?:\.[cm]?[jt]s|\.py|@[^\s/]+)?\s+(?:run|dev)(?:\s|$)/i.test(command)) {
     return false;
   }
 
