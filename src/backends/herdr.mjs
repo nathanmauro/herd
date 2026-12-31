@@ -154,6 +154,15 @@ export function herdrDo(command, args) {
 // hc's record of a terminal: its labels (pins) and foreground process.
 export const terminalDetail = (address) => wrapDown(() => json('hc', ['get', address, '--json']));
 
+// A slash can also be part of a tab name. Never infer the machine from a bare terminal ID.
+export function matchesTerminal(address, detail) {
+  if (address.includes('/') && !/^[\w.-]+\/t[a-z0-9]+$/i.test(address)) {
+    return false;
+  }
+
+  return detail?.address === address;
+}
+
 /**
  * Tri-state `hc get <address> --json`: `{ ok: true, detail }`, `{ ok: false, notFound: true, message }`,
  * or throws `BackendDown` (exit 5) when `hc` is unreachable.

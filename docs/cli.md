@@ -62,6 +62,10 @@ outlive several conversations.
 | Herdr   | `t14`           | Core terminal. `hc:t14` is equivalent.                               |
 | T3 Code | `t3:c0ffee01`   | Thread ID or unambiguous short ID. Prefer the full ID from overview. |
 
+For a remote Herdr address like `machine/t7`, Herd requires `hc get` to return the full
+address. If it returns only `t7`, Herd refuses the send. Local transcripts cannot confirm
+the remote session or its receipts. Check the conversation on that machine before retrying.
+
 For a script that replies later, retain both the address and the agent session ID.
 Pass the latter as `--expect-session` before the address. Use `--` to separate the message
 from options. If the expected identity is missing or disagrees, Herd refuses the send. A held

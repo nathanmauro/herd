@@ -872,6 +872,17 @@ function judge(send, { probe, now, indexFor, used, all = [] }) {
   // A held send's clock starts when the drainer typed it, not when it was first refused.
   const typedAt = Date.parse(send.deliveredAt ?? send.at);
   const age = now - typedAt;
+  const limit = send.state === 'queued' ? QUEUED_LOST_MS : SENT_LOST_MS;
+
+  // Neither a matching PID nor the same words in a local transcript prove remote delivery.
+  if ((send.backend ?? 'herdr') === 'herdr' && send.target?.includes('/')) {
+    return PENDING.has(send.state) && age > limit
+      ? {
+          state: 'lost',
+          evidence: 'no remote receipt available. Check the target before retrying.',
+        }
+      : null;
+  }
 
   // A failed or lost send being looked at again: only a late turn anywhere changes it, and only
   // within a day of the send. A later turn with the same words is a new message, not this one.
@@ -909,8 +920,6 @@ function judge(send, { probe, now, indexFor, used, all = [] }) {
       extra: { queuedOn: here.key },
     };
   }
-
-  const limit = send.state === 'queued' ? QUEUED_LOST_MS : SENT_LOST_MS;
 
   // A /clear or a rotation swaps the pane's session; an unread queue may go with it.
   const swapped = Boolean(pane?.session && send.session && pane.session !== send.session);

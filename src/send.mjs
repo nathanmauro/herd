@@ -1,6 +1,6 @@
 import { parseSendArgs, SEND_USAGE } from './send-args.mjs';
 import { stripHcPrefix } from './backend.mjs';
-import { getTerminal } from './backends/herdr.mjs';
+import { getTerminal, matchesTerminal } from './backends/herdr.mjs';
 // A terminal can accept a paste even when its foreground program leaves it in the composer.
 import { existsSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -46,6 +46,11 @@ export function receiptWaitMs(fallback) {
 }
 
 export function localSession(address, detail) {
+  // A remote PID can belong to an unrelated agent here.
+  if (address.includes('/')) {
+    return null;
+  }
+
   const program = programOf(detail?.foreground, detail);
 
   if (!program || !detail?.foreground?.pid) {
@@ -542,6 +547,11 @@ export function agentAbsent(address, detail, run) {
     return null;
   }
 
+  // A resume line on another machine must not launch a local agent.
+  if (address.includes('/')) {
+    return { shell, resume: null };
+  }
+
   let lines = [];
 
   try {
@@ -724,24 +734,21 @@ export async function send(argv, run) {
   }
 
   // A name can resolve to another tab between get and send. Require the address from ls.
-  // Remote PIDs cannot identify a local transcript. Keep the machine-qualified address.
-  let detail = null;
+  let detail;
 
-  if (!address.includes('/')) {
-    try {
-      const result = getTerminal(address);
+  try {
+    const result = getTerminal(address);
 
-      if (!result.ok || result.detail?.address !== address) {
-        throw new Error('use an exact terminal address from herd ls --fresh');
-      }
-
-      detail = result.detail;
-    } catch (e) {
-      const reason = `refused: cannot verify ${address} (${e.message}); nothing was typed`;
-      const id = refuse(base, reason);
-
-      return `${reason} [${id}]`;
+    if (!result.ok || !matchesTerminal(address, result.detail)) {
+      throw new Error('use an exact terminal address from herd ls --fresh');
     }
+
+    detail = result.detail;
+  } catch (e) {
+    const reason = `refused: cannot verify ${address} (${e.message}); nothing was typed`;
+    const id = refuse(base, reason);
+
+    return `${reason} [${id}]`;
   }
 
   // Checked here, against the pid in front now, not in the caller's older listing. A pane with

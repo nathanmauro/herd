@@ -3,7 +3,7 @@
 // the goldens in fixtures/replay/. They were recorded before the backend extraction, so a
 // change in Herdr behavior shows up here. UPDATE_GOLDEN=1 rewrites them (only on purpose).
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
@@ -263,4 +263,91 @@ test('Herdr sends refuse names and missing or mismatched terminals before typing
     assert.match(out.stdout, /nothing was typed/);
     assert.ok(!out.calls.some(([, command]) => command === 'send'), target);
   }
+});
+
+test('Herdr verifies slash addresses and never trusts a remote pid as local', (t) => {
+  const env = replayHome(t);
+  const remote = 'machine/t1';
+  const recorded = fixture();
+
+  seedSession(env.home);
+  recorded.calls.push(
+    call('hc', ['get', 'feat/login', '--json'], { ...DETAIL.t1, address: 'feat/login' }),
+    call('hc', ['get', 'other/t1', '--json'], DETAIL.t1),
+    {
+      ...call('hc', ['get', 'missing/t7', '--json'], '', 3),
+      stderr: JSON.stringify({ error: { kind: 'not_found', message: 'no terminal' } }),
+    },
+    call('hc', ['get', remote, '--json'], { ...DETAIL.t1, address: remote }),
+    call('hc', ['send', '--json', '--', remote, 'hello'], {})
+  );
+
+  for (const target of ['feat/login', 'other/t1', 'missing/t7']) {
+    const out = runHerd(env, ['send', target, '--', 'hello'], recorded);
+
+    assert.match(out.stdout, /cannot verify.*nothing was typed/, target);
+    assert.ok(!out.calls.some(([, op]) => op === 'send'), target);
+  }
+
+  const guarded = runHerd(env, ['send', '--expect-session', SESSION, remote, 'hi'], recorded);
+
+  assert.match(guarded.stdout, /no session herd can read/);
+  assert.ok(!guarded.calls.some(([, op]) => op === 'send'));
+
+  const sent = runHerd(env, ['send', remote, '--', 'hello'], recorded);
+
+  assert.equal(sent.status, 0, sent.stdout);
+  assert.deepEqual(sent.calls[0], ['hc', 'get', remote, '--json']);
+  assert.deepEqual(sent.calls.at(-1), ['hc', 'send', '--json', '--', remote, 'hello']);
+});
+
+test('a remote send cannot take a receipt from a matching local pid', (t) => {
+  const env = replayHome(t);
+  const address = 'machine/t1';
+  const calls = [
+    call('hc', ['get', address, '--json'], { ...DETAIL.t1, address }),
+    call('hc', ['send', '--json', '--', address, 'run the tests'], {}),
+  ];
+
+  seedSession(env.home);
+  const sent = runHerd(env, ['send', address, 'run the tests'], { calls });
+
+  assert.equal(sent.status, 0, sent.stdout);
+  const path = join(env.home, '.claude/projects/-fixture-atlas', SESSION + '.jsonl');
+  const local = {
+    type: 'user',
+    timestamp: new Date().toISOString(),
+    message: { role: 'user', content: 'run the tests' },
+  };
+
+  appendFileSync(path, JSON.stringify(local) + '\n');
+  const log = runHerd(env, ['sends', '--all', '--json'], { calls });
+  const [row] = JSON.parse(log.stdout);
+
+  assert.equal(row.state, 'sent');
+  assert.equal(row.transcript, null);
+});
+
+test('a held slash address must still match before delivery', (t) => {
+  const env = replayHome(t);
+  const dir = join(env.home, '.local/state/herd');
+  const row = {
+    event: 'send',
+    id: 's1',
+    target: 'machine/t1',
+    state: 'held',
+    at: new Date().toISOString(),
+  };
+
+  mkdirSync(join(dir, 'texts'), { recursive: true });
+  writeFileSync(join(dir, 'sends.jsonl'), JSON.stringify(row) + '\n');
+  writeFileSync(join(dir, 'texts/s1.txt'), 'hello');
+  const calls = [call('hc', ['get', row.target, '--json'], DETAIL.t1)];
+  const out = runHerd(env, ['sends', '--deliver-held', '--once'], { calls });
+
+  assert.match(out.stdout, /s1  refused/);
+  assert.ok(!out.calls.some(([, op]) => op === 'send'));
+  const log = readFileSync(join(dir, 'sends.jsonl'), 'utf8').trim().split('\n');
+
+  assert.equal(JSON.parse(log.at(-1)).refused, true);
 });

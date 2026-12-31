@@ -10,6 +10,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { matchesTerminal } from './backends/herdr.mjs';
 import { claimHeld, mark as markSend, sends, stateDir, textOfSend } from './outbox.mjs';
 import {
   agentAbsent,
@@ -162,6 +163,12 @@ async function release(held, run, now) {
   }
 
   const { detail } = probed;
+
+  if (!matchesTerminal(address, detail)) {
+    markSend(held.id, 'failed', `cannot verify ${address}; nothing was typed`, { refused: true });
+
+    return 'refused';
+  }
 
   if (detail.status?.state === 'blocked') {
     return 'waiting';
