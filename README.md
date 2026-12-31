@@ -34,7 +34,7 @@ With **Node.js 22+**, try [Herd on npm](https://www.npmjs.com/package/@nathanmau
 without a global install.
 
 ```sh
-npx @nathanmauro/herd@0.1.2 demo
+npx @nathanmauro/herd@0.1.3 demo
 ```
 
 Once downloaded, the demo runs offline. Its five sessions are fictional. Herd reads no session
