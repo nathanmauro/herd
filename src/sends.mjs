@@ -6,15 +6,7 @@ import { EXIT, addressBackend } from './backend.mjs';
 import * as rexMod from './backends/rex.mjs';
 import { liveClaudeSessions } from './liveness.mjs';
 import { oneLine } from './print.mjs';
-import {
-  PENDING,
-  ack,
-  mark as markSend,
-  sends,
-  stateDir,
-  textOfSend,
-  verifyPending,
-} from './outbox.mjs';
+import { PENDING, ack, sends, stateDir, textOfSend, verifyPending } from './outbox.mjs';
 import { backfill } from './backfill.mjs';
 import { drainCommand, ensureDrainer, heldSends } from './held.mjs';
 import { rexSend } from './send-rex.mjs';
@@ -276,16 +268,26 @@ export async function sendsCommand(argv, run) {
     const known = new Map(sends().map((s) => [s.id, s]));
     const missing = ids.filter((id) => !known.has(id));
     const found = ids.filter((id) => known.has(id));
-    const held = found.filter((id) => known.get(id).state === 'held');
 
-    // Not marked refused: if the drainer is typing it at this moment, its verdict still counts.
-    held.forEach((id) => markSend(id, 'failed', 'cancelled by herd sends --ack while held'));
     found.forEach((id) => ack(id));
 
-    const cancelled = held.length ? `cancelled while held: ${held.join(' ')}` : '';
+    // Report what the ack actually stopped. A drainer may have claimed it since our first read.
+    const after = new Map(sends().map((s) => [s.id, s]));
+    const cancelled = found.filter((id) => after.get(id)?.cancelled);
+    const typing = found.filter((id) => {
+      const send = after.get(id);
+
+      return send?.claim && send.state === 'sent';
+    });
     const summary = missing.length ? `no such send: ${missing.join(' ')}` : `acked ${ids.length}`;
 
-    return [summary, cancelled].filter(Boolean).join('; ');
+    return [
+      summary,
+      cancelled.length && `cancelled while held: ${cancelled.join(' ')}`,
+      typing.length && `already being typed: ${typing.join(' ')}`,
+    ]
+      .filter(Boolean)
+      .join('; ');
   }
 
   if (argv.includes('--deliver-held')) {

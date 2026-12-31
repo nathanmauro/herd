@@ -464,6 +464,47 @@ test('sends --ack cancels a held message', (t) => {
   assert.equal(typedCalls(result), 1);
 });
 
+test('ack during a blocked delivery stops the next drain from typing', (t) => {
+  const result = fixture(t, 'picker-race');
+  const { id } = outbox(result).at(-1);
+  const first = herdIn(result, ['sends', '--deliver-held', '--once'], {
+    TEST_HERD: herd,
+    ACK_DURING_SEND: id,
+  });
+
+  writeFileSync(result.env.FREE, '');
+  const next = herdIn(result, ['sends', '--deliver-held', '--once'], { MODE: 'picker' });
+
+  assert.equal(typedCalls(result), 2, 'only the two blocked attempts may reach hc');
+  assert.match(next.stdout, /nothing held/);
+  assert.match(first.stdout, /cancelled  t7/);
+  assert.match(readFileSync(result.log + '.ack', 'utf8'), /already being typed/);
+  const last = outbox(result).at(-1);
+
+  assert.equal(last.state, 'failed');
+  assert.equal(last.refused, true);
+  assert.match(last.evidence, /cancelled; nothing was typed/);
+});
+
+test('ack during successful delivery never promises cancellation', (t) => {
+  const result = fixture(t, 'picker');
+  const { id } = outbox(result).at(-1);
+
+  writeFileSync(result.env.FREE, '');
+  const first = herdIn(result, ['sends', '--deliver-held', '--once'], {
+    TEST_HERD: herd,
+    ACK_DURING_SEND: id,
+  });
+  const reply = readFileSync(result.log + '.ack', 'utf8');
+
+  assert.match(reply, /already being typed/);
+  assert.doesNotMatch(reply, /cancelled/);
+  assert.match(first.stdout, /delivered  t7/);
+  assert.equal(outbox(result).at(-1).state, 'accepted');
+  assert.match(drain(result).stdout, /nothing held/);
+  assert.equal(typedCalls(result), 2);
+});
+
 test('--expect-session needs a session id', () => {
   const bare = parseSendArgs(['--expect-session', 't7', 'hi']);
 

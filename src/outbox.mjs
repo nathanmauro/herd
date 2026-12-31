@@ -115,10 +115,36 @@ export function claimHeld(id, extra) {
   return sends().some((s) => s.id === id && s.state === 'sent' && s.claim === claim);
 }
 
-// Marks a send as seen and dealt with: `herd sends --unconfirmed` stops listing it. Its state
-// is unchanged, and a later receipt still moves it to accepted.
+// A single ack row cancels a hold. An attempt already under way can still earn a receipt.
 export function ack(id, note = '') {
   append({ event: 'ack', id, at: new Date().toISOString(), note });
+}
+
+const CANCELLED = 'cancelled; nothing was typed';
+
+function cancelHold(send, at) {
+  send.state = 'failed';
+  send.stateAt = at;
+  send.evidence = CANCELLED;
+  send.refused = true;
+  send.cancelled = true;
+  send.history.push({ at, state: 'failed' });
+}
+
+// hc has just refused to type. The sender may have cancelled while hc was answering.
+export function holdUnlessCancelled(id, evidence) {
+  const current = sends().find((s) => s.id === id);
+
+  if (current?.acked || current?.state === 'failed') {
+    mark(id, 'failed', CANCELLED, { refused: true, cancelled: true });
+
+    return false;
+  }
+
+  mark(id, 'held', evidence);
+
+  // Include a cancellation between the read and the append in the result we report.
+  return !sends().some((s) => s.id === id && s.cancelled);
 }
 
 // hc refusals that come back before anything is typed, and spawn errors where hc never ran.
@@ -200,6 +226,11 @@ export function sends() {
 
     if (send && row.event === 'ack') {
       send.acked = row.at;
+
+      if (send.state === 'held') {
+        cancelHold(send, row.at);
+      }
+
       continue;
     }
 
@@ -216,6 +247,13 @@ export function sends() {
     }
 
     const { event, id, at, state: logged, evidence: given, ...extra } = row;
+
+    // An ack and the new hold can land in either order. Neither may leave a hidden retry.
+    if (logged === 'held' && (send.acked || send.state === 'failed')) {
+      cancelHold(send, at);
+      continue;
+    }
+
     let state = logged;
     let evidence = given;
 

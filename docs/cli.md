@@ -81,8 +81,10 @@ was attempted, `queued` means input is waiting and `accepted` means a matching i
 observed. `held` means a Herdr target had a dialog open, such as a question picker: nothing
 was typed, and a background drainer types the message once the dialog closes (it fails after
 24 hours, and says what it was still waiting for). Herd refuses to resend a held message.
-`herd sends --ack <send-id>` cancels one unless delivery has started. A timeout or interruption
-can leave a delivery uncertain. Check the conversation before choosing `herd resend <send-id>`.
+`herd sends --ack <send-id>` cancels a held message. If typing has started, the command tells
+you. The message can still arrive, but if a dialog blocks it again, Herd cancels the retry.
+A timeout or interruption can leave a delivery uncertain. Check the conversation before
+choosing `herd resend <send-id>`.
 T3 checks the latest user message against the returned message ID and text. It keeps no entry in
 this log. If it can't confirm a match, check the thread before trying again.
 

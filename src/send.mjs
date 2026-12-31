@@ -13,7 +13,15 @@ import {
   sessionOf,
   transcriptOf,
 } from './transcripts/transcript.mjs';
-import { hashOf, mark as markSend, receiptIn, record, sends, untypedBy } from './outbox.mjs';
+import {
+  hashOf,
+  holdUnlessCancelled,
+  mark as markSend,
+  receiptIn,
+  record,
+  sends,
+  untypedBy,
+} from './outbox.mjs';
 import { ensureDrainer } from './held.mjs';
 import { relaunchEnv, relaunchFlags } from './snapshot.mjs';
 
@@ -871,8 +879,9 @@ export async function deliver(
   const dialog = problem ? dialogOf(problem) : null;
 
   if (dialog) {
-    // Only an explicit refusal proves a released message is safe to hold again.
-    markSend(id, 'held', `hc refused, ${dialog}; nothing was typed`);
+    if (!holdUnlessCancelled(id, `hc refused, ${dialog}; nothing was typed`)) {
+      return { cancelled: true, message: `${address}: cancelled; nothing was typed [${id}]` };
+    }
 
     return { held: true, why: dialog };
   }

@@ -239,6 +239,10 @@ async function release(held, run, now) {
 
   const result = await deliver(held.id, { ...options, run: runAs(run, held.from?.terminal) });
 
+  if (result.cancelled) {
+    return 'cancelled';
+  }
+
   return result.held ? 'waiting' : 'delivered';
 }
 

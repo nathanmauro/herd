@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Only the test's scratch transcript and mutation log are visible to this hc stand-in.
 const fs = require('node:fs');
-const { spawn } = require('node:child_process');
+const { execFileSync, spawn } = require('node:child_process');
 const [command, ...args] = process.argv.slice(2);
 const { MODE, LOG, ROW, TRANSCRIPT, PROGRAM, SESSION } = process.env;
 
@@ -71,6 +71,13 @@ if (command === 'append') {
 
   if (command !== 'send') {
     process.exit(73);
+  }
+
+  // Cancel after the drainer has claimed the message, before hc gives its verdict.
+  if (process.env.ACK_DURING_SEND) {
+    const args = [process.env.TEST_HERD, 'sends', '--ack', process.env.ACK_DURING_SEND];
+
+    fs.writeFileSync(LOG + '.ack', execFileSync(process.execPath, args));
   }
 
   // hc's own refusal when the target shows a dialog: nothing typed unless --force.

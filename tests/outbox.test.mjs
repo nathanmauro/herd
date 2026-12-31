@@ -55,6 +55,36 @@ test('a stopped drainer never types a held message twice', (t) => {
   assert.equal(outbox.claimHeld(id, {}), false, 'a stale drainer cannot claim the same send');
 });
 
+test('cancellation wins on either side of a racing hold row', (t) => {
+  scratch(t);
+
+  for (const order of ['ack first', 'hold first', 'already failed']) {
+    const id = outbox.record({ target: 't7', text: order });
+
+    outbox.mark(id, 'held', 'dialog open');
+    assert.ok(outbox.claimHeld(id, {}));
+
+    if (order === 'ack first') {
+      outbox.ack(id);
+    } else if (order === 'already failed') {
+      outbox.mark(id, 'failed', 'cancelled by another process');
+    }
+
+    outbox.mark(id, 'held', 'dialog reopened');
+
+    if (order === 'hold first') {
+      outbox.ack(id);
+    }
+
+    const send = outbox.sends().at(-1);
+
+    assert.equal(send.state, 'failed', order);
+    assert.equal(send.refused, true, order);
+    assert.match(send.evidence, /cancelled; nothing was typed/, order);
+    assert.equal(outbox.claimHeld(id, {}), false, order);
+  }
+});
+
 test('the hc envelope is unwrapped before comparing', () => {
   assert.ok(
     outbox.sameText('<hc from="t18">From Bosun: do the thing</hc>', 'From Bosun: do the thing')
