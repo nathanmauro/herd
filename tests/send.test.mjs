@@ -462,6 +462,16 @@ test('sends --ack cancels a held message', (t) => {
   writeFileSync(result.env.FREE, '');
   assert.match(drain(result).stdout, /nothing held/);
   assert.equal(typedCalls(result), 1);
+
+  // A drainer still running 0.1.2 ignores the ack row. It needs a final state row to stop.
+  const rows = readFileSync(join(result.env.HOME, '.local/state/herd/sends.jsonl'), 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line))
+    .filter((row) => row.id === held.id);
+
+  assert.equal(rows.at(-1).state, 'failed');
+  assert.equal(rows.at(-1).refused, true);
 });
 
 test('ack during a blocked delivery stops the next drain from typing', (t) => {

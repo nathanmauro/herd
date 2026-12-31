@@ -10,6 +10,7 @@ import {
   PENDING,
   ack,
   isDelivering,
+  mark as markSend,
   sends,
   stateDir,
   textOfSend,
@@ -283,6 +284,12 @@ export async function sendsCommand(argv, run) {
     const after = new Map(sends().map((s) => [s.id, s]));
     const cancelled = found.filter((id) => after.get(id)?.cancelled);
     const typing = found.filter((id) => isDelivering(after.get(id)));
+
+    // A drainer from 0.1.2 reads only state rows. Without this one it would still type the message.
+    cancelled.forEach((id) =>
+      markSend(id, 'failed', 'cancelled; nothing was typed', { refused: true })
+    );
+
     const summary = missing.length ? `no such send: ${missing.join(' ')}` : `acked ${ids.length}`;
 
     return [
