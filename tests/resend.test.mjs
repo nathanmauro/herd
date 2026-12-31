@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { hashOf } from '../src/outbox.mjs';
 import { call, replayHome, runHerd } from './fixtures/replay-env.mjs';
 
 function retry(t, { state = 'failed', expected } = {}) {
@@ -58,6 +59,47 @@ test('resend cannot send a second copy while the first still waits', (t) => {
   assert.match(result.stdout, /still held.*sends --ack s1/);
   assert.deepEqual(result.calls, []);
 });
+
+function claimedMessage(t, age) {
+  const env = replayHome(t);
+  const dir = join(env.home, '.local/state/herd');
+  const text = 'try again';
+  const heldAt = new Date(Date.now() - 3600000).toISOString();
+  const at = new Date(Date.now() - age).toISOString();
+  const log = [
+    { event: 'send', id: 's1', target: 't7', sha: hashOf(text), state: 'held', at: heldAt },
+    { event: 'state', id: 's1', state: 'sent', claim: 'first', at, deliveredAt: at },
+  ];
+
+  mkdirSync(join(dir, 'texts'), { recursive: true });
+  writeFileSync(join(dir, 'sends.jsonl'), log.map((row) => JSON.stringify(row)).join('\n') + '\n');
+  writeFileSync(join(dir, 'texts/s1.txt'), text);
+
+  const calls = ['t7', 't8'].flatMap((address) => [
+    call('hc', ['get', address, '--json'], { address, state: 'live' }),
+    call('hc', ['send', '--json', '--', address, text], {}),
+  ]);
+
+  return (argv) => runHerd(env, argv, { calls }, { HERD_HELD_SPAWN: '0' });
+}
+
+for (const argv of [
+  ['send', 't7', 'try again'],
+  ['resend', 's1', '--to', 't8', '--force'],
+]) {
+  test(`${argv[0]} respects a fresh claim and allows a retry after two minutes`, (t) => {
+    const active = claimedMessage(t, 90000)(argv);
+
+    assert.equal(active.calls.filter(([, op]) => op === 'send').length, 0);
+    assert.match(active.stdout, /being delivered.*s1|s1.*being delivered/);
+    assert.equal(active.status, argv[0] === 'resend' ? 1 : 0);
+
+    const expired = claimedMessage(t, 125000)(argv);
+
+    assert.equal(expired.status, 0, expired.stdout);
+    assert.equal(expired.calls.filter(([, op]) => op === 'send').length, 1);
+  });
+}
 
 test('resend warns only when --to drops a saved session check', (t) => {
   const resend = retry(t, { expected: 'first-session' });

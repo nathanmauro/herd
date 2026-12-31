@@ -16,6 +16,7 @@ import {
 import {
   hashOf,
   holdUnlessCancelled,
+  isDelivering,
   mark as markSend,
   receiptIn,
   record,
@@ -827,10 +828,14 @@ export async function send(argv, run) {
     }
   }
 
-  // The same words already wait on this target's dialog: one delivery, not two.
+  // A second copy can race the drainer even after the dialog closes.
   const twin = heldTwin(fields);
 
   if (twin) {
+    if (twin.state !== 'held') {
+      return `${twin.id} is already being delivered to ${address}. Nothing new was sent.`;
+    }
+
     ensureDrainer();
 
     return (
@@ -977,14 +982,13 @@ export function dialogOf(problem) {
   }
 }
 
-// A held send with the same text for the same target and the same expected session: the earlier
-// one will deliver it. One with another condition may be refused later, so it is no twin.
+// A send with another session condition may be refused later, so it is no twin.
 function heldTwin(fields) {
   const sha = hashOf(fields.text);
 
   return sends().find(
     (s) =>
-      s.state === 'held' &&
+      (s.state === 'held' || isDelivering(s)) &&
       s.target === fields.target &&
       s.sha === sha &&
       s.expected === fields.expected

@@ -41,6 +41,18 @@ export const PENDING = new Set(['sent', 'queued']);
 const SENT_LOST_MS = Number(process.env.HERD_SEND_LOST_MS ?? 10 * 60 * 1000);
 const QUEUED_LOST_MS = Number(process.env.HERD_QUEUED_LOST_MS ?? 2 * 60 * 60 * 1000);
 
+// hc send can take 90 seconds. Leave time for receipt checks, then allow an explicit retry
+// if the drainer stopped before it could log a verdict.
+const CLAIM_MS = 2 * 60 * 1000;
+
+export function isDelivering(send, now = Date.now()) {
+  if (!send?.claim || send.state !== 'sent') {
+    return false;
+  }
+
+  return now - Date.parse(send.deliveredAt ?? send.stateAt) < CLAIM_MS;
+}
+
 // The log tail a fold reads. Days of sends fit in far less; older rows are history only.
 const FOLD_BYTES = 4 * 1024 * 1024;
 const SCAN_BYTES = 16 * 1024 * 1024;
@@ -267,6 +279,8 @@ export function sends() {
       extra.refused = true;
     }
 
+    // A verdict ends the claim even when delivery is still unconfirmed (also called sent).
+    delete send.claim;
     Object.assign(send, extra, { state, evidence, stateAt: at });
     send.history.push({ at, state });
   }
@@ -759,16 +773,20 @@ export function verifyPending({
   recheckMs = DAY_MS,
 } = {}) {
   const changed = [];
-  // A held send has typed nothing yet: only the drainer moves it, never a transcript scan.
-  const due = all.filter(
-    (send) =>
+  // Let the drainer finish its attempt before a transcript scan can change its state.
+  const due = all.filter((send) => {
+    if (send.state === 'held' || isDelivering(send, now)) {
+      return false;
+    }
+
+    return (
       PENDING.has(send.state) ||
       (recheck &&
         !send.refused &&
-        send.state !== 'held' &&
         now - Date.parse(send.at) < recheckMs &&
         send.state !== 'accepted')
-  );
+    );
+  });
 
   // Each transcript row confirms one send: a repeated text needs a repeated turn. An enqueue row
   // holding a queued send is spoken for too.

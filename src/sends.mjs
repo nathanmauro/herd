@@ -6,7 +6,15 @@ import { EXIT, addressBackend } from './backend.mjs';
 import * as rexMod from './backends/rex.mjs';
 import { liveClaudeSessions } from './liveness.mjs';
 import { oneLine } from './print.mjs';
-import { PENDING, ack, sends, stateDir, textOfSend, verifyPending } from './outbox.mjs';
+import {
+  PENDING,
+  ack,
+  isDelivering,
+  sends,
+  stateDir,
+  textOfSend,
+  verifyPending,
+} from './outbox.mjs';
 import { backfill } from './backfill.mjs';
 import { drainCommand, ensureDrainer, heldSends } from './held.mjs';
 import { rexSend } from './send-rex.mjs';
@@ -274,11 +282,7 @@ export async function sendsCommand(argv, run) {
     // Report what the ack actually stopped. A drainer may have claimed it since our first read.
     const after = new Map(sends().map((s) => [s.id, s]));
     const cancelled = found.filter((id) => after.get(id)?.cancelled);
-    const typing = found.filter((id) => {
-      const send = after.get(id);
-
-      return send?.claim && send.state === 'sent';
-    });
+    const typing = found.filter((id) => isDelivering(after.get(id)));
     const summary = missing.length ? `no such send: ${missing.join(' ')}` : `acked ${ids.length}`;
 
     return [
@@ -498,6 +502,12 @@ export async function resendCommand(
     process.exitCode = 1;
 
     return `${id} is still held. Wait for delivery or cancel it with herd sends --ack ${id}`;
+  }
+
+  if (isDelivering(old)) {
+    process.exitCode = 1;
+
+    return `${id} is already being delivered. Check the conversation before retrying.`;
   }
 
   if (old.state === 'accepted' && !argv.includes('--force')) {

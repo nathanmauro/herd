@@ -83,8 +83,9 @@ was typed, and a background drainer types the message once the dialog closes (it
 24 hours, and says what it was still waiting for). Herd refuses to resend a held message.
 `herd sends --ack <send-id>` cancels a held message. If typing has started, the command tells
 you. The message can still arrive, but if a dialog blocks it again, Herd cancels the retry.
-A timeout or interruption can leave a delivery uncertain. Check the conversation before
-choosing `herd resend <send-id>`.
+While Herd delivers a held message it blocks duplicate sends and retries. If the worker
+stops mid-send, the block expires two minutes after delivery started. Herd never retries
+automatically in that case. Check the conversation before choosing `herd resend <send-id>`.
 T3 checks the latest user message against the returned message ID and text. It keeps no entry in
 this log. If it can't confirm a match, check the thread before trying again.
 
